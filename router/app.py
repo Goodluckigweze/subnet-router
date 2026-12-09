@@ -29,9 +29,10 @@ from .chain import ChainHealthCache
 from .config import Settings
 from .core import Registry
 from .errors import ProviderError
-from .providers import (ChutesProvider, DesearchProvider,
-                        FortytwoProvider, HippiusProvider,
-                        ProbeOutcome, SimulatedChatProvider)
+from .providers import (ChutesProvider, DataUniverseProvider,
+                        DesearchProvider, FortytwoProvider,
+                        HippiusProvider, ProbeOutcome,
+                        SimulatedChatProvider)
 
 def _env_proxy():
     for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY",
@@ -74,6 +75,7 @@ def default_providers(settings):
         ChutesProvider(settings),
         FortytwoProvider(settings),
         DesearchProvider(settings),
+        DataUniverseProvider(settings),
         HippiusProvider(settings),
         SimulatedChatProvider(),
     ]
@@ -96,6 +98,18 @@ async def probe_loop(app):
             if provider.id == "desearch":
                 every = max(1, settings.desearch_paid_probe_every)
                 paid = (counts[provider.id] - 1) % every == 0
+            if provider.id == "datauniverse":
+                # Data Universe has no free or metadata probe
+                # call: every documented call is a billable on
+                # demand fetch. Its real probe runs on a slow
+                # cadence only, and the in between cycles are
+                # skipped without recording anything, so the score
+                # never counts a check that did not happen.
+                every = max(1,
+                            settings.datauniverse_paid_probe_every)
+                if (counts[provider.id] - 1) % every != 0:
+                    continue
+                paid = True
             try:
                 outcome = await provider.probe(client, paid=paid)
             except Exception as exc:  # a probe must never kill the loop
@@ -237,6 +251,16 @@ def create_app(settings=None, providers=None, chain_cache=None,
                     "subnet. It only serves chat when no real chat "
                     "provider is available, as the last resort "
                     "behind them.")
+        if any(item["id"] == "datauniverse"
+               for item in payload["providers"]):
+            notes.append(
+                "Search coverage differs by provider: Desearch "
+                "(subnet 22) covers web and social search, while "
+                "Data Universe (subnet 13) is social search only "
+                "and fetches X and Reddit posts. They are not "
+                "like for like replacements, and a failover "
+                "between them changes the kind of results a "
+                "search returns.")
         if payload["chain"]["status"] == "error":
             notes.append(
                 "The last on-chain read failed: "

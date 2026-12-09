@@ -14,6 +14,7 @@ to; the status endpoint shows it as not_configured.
 import asyncio
 import json
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -61,6 +62,11 @@ class Provider:
     capability = "chat"
     netuid = None
     simulated = False
+    # Plain words on what the provider actually covers, shown on
+    # the status endpoint. Set where two providers in one class
+    # cover different ground, so nobody reads them as like for
+    # like replacements.
+    coverage = None
 
     @property
     def configured(self):
@@ -294,6 +300,7 @@ class DesearchProvider(Provider):
     name = "Desearch"
     capability = "search"
     netuid = 22
+    coverage = "web and social search"
     PROBE_QUERY = "bittensor"
 
     # The live API accepts count values of 10, 15 or 20 only
@@ -403,6 +410,210 @@ class DesearchProvider(Provider):
             "currency": body.get("currency"),
             "provider": "desearch",
             "subnet": 22,
+        }
+
+
+class DataUniverseProvider(Provider):
+    """Subnet 13, Data Universe (Macrocosmos). Social search only.
+
+    The on demand API fetches posts from X and Reddit. It is not
+    web search: there is no general web index behind it, so it
+    sits in the search class next to Desearch with different
+    coverage, not as a like for like replacement.
+
+    API shape, verified from Macrocosmos' own documentation and
+    code on 2026-12-10: the Constellation gateway at
+    constellation.api.cloud.macrocosmos.ai serves the sn13.v1
+    Sn13Service. POST /sn13.v1.Sn13Service/OnDemandData with a JSON
+    body and the account key in an Authorization Bearer header
+    (the Data Universe docs name the key credential MC_API; keys
+    are created in the Constellation dashboard at
+    app.macrocosmos.ai). Request fields follow the published
+    protobuf definition: source ("X" or "REDDIT"), usernames (X
+    only, up to 5), keywords (up to 5; for Reddit the first
+    keyword names the subreddit), startDate and endDate in ISO
+    8601, limit from 1 to 1000, keywordMode "any" or "all". The
+    response envelope is status, data and meta, where data is the
+    list of post objects in the service's published output shape.
+
+    Every documented call is a billable on demand fetch: there is
+    no free or metadata probe call. The probe therefore runs on
+    the slow paid cadence only (the probe loop skips the in
+    between cycles without recording anything), exactly the
+    Desearch paid probe pattern. A probe is one X fetch with a
+    limit of 1 on a popular fixed keyword.
+
+    A router search fans out to both platforms with the query as
+    a single keyword and a 7 day window: the operator's own
+    guidance says the 24 hour default window misses data and
+    wider ranges return more. Results merge newest first, and
+    each result names its platform in its source field.
+    """
+
+    id = "datauniverse"
+    name = "Data Universe"
+    capability = "search"
+    netuid = 13
+    coverage = "social search only (X and Reddit)"
+    PROBE_KEYWORD = "bittensor"
+    SEARCH_WINDOW_DAYS = 7
+    ENDPOINT_PATH = "/sn13.v1.Sn13Service/OnDemandData"
+
+    def __init__(self, settings):
+        self.base_url = settings.datauniverse_base_url.rstrip("/")
+        self.api_key = settings.datauniverse_api_key
+        self.timeout_s = settings.search_timeout_s
+
+    @property
+    def configured(self):
+        return bool(self.api_key)
+
+    def _headers(self):
+        return {"Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json"}
+
+    @staticmethod
+    def _window(now=None):
+        now = now or datetime.now(timezone.utc)
+        start = now - timedelta(
+            days=DataUniverseProvider.SEARCH_WINDOW_DAYS)
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        return start.strftime(fmt), now.strftime(fmt)
+
+    async def _fetch(self, client, source, keyword, limit,
+                     start_date, end_date):
+        """One OnDemandData call for one platform. Returns the
+        data list; raises ProviderError on any failure."""
+        payload = {
+            "source": source,
+            "keywords": [keyword],
+            "startDate": start_date,
+            "endDate": end_date,
+            "limit": int(limit),
+            "keywordMode": "any",
+        }
+        try:
+            resp = await client.post(
+                f"{self.base_url}{self.ENDPOINT_PATH}",
+                headers=self._headers(), json=payload,
+                timeout=self.timeout_s)
+        except httpx.TimeoutException:
+            raise ProviderError(
+                "timeout",
+                "Data Universe did not answer inside the timeout "
+                "(its own docs warn that narrow queries can run "
+                "long)")
+        except httpx.HTTPError as exc:
+            raise ProviderError(
+                "network", f"Data Universe request failed: {exc}")
+        if resp.status_code >= 400:
+            raise _http_error(resp)
+        try:
+            body = resp.json()
+        except ValueError:
+            raise ProviderError(
+                "server", "Data Universe returned invalid JSON")
+        status = str(body.get("status") or "").lower()
+        if status and status != "success":
+            raise ProviderError(
+                "server",
+                f"Data Universe answered status "
+                f"{body.get('status')}")
+        data = body.get("data") or []
+        return [item for item in data if isinstance(item, dict)]
+
+    async def probe(self, client, paid=False):
+        # There is no unpaid probe call for this provider: the
+        # probe loop only invokes this on the paid cadence and
+        # skips the other cycles entirely. The call below is the
+        # cheapest documented real call, one result on a popular
+        # keyword, which the operator's guidance says returns
+        # fast.
+        started = time.monotonic()
+        start_date, end_date = self._window()
+        try:
+            items = await self._fetch(client, "X",
+                                      self.PROBE_KEYWORD, 1,
+                                      start_date, end_date)
+        except ProviderError as exc:
+            return ProbeOutcome(False, None, "paid_search",
+                                f"paid probe failed: {exc.message}")
+        latency = time.monotonic() - started
+        return ProbeOutcome(
+            True, latency, "paid_search",
+            f"paid probe ok, {len(items)} results from X")
+
+    async def search(self, client, query, count, summary):
+        # Data Universe has no summary feature; the flag is part
+        # of the shared search shape and the normalised answer
+        # carries summary as None.
+        count = max(1, int(count))
+        per_source = max(1, (count + 1) // 2)
+        start_date, end_date = self._window()
+        started = time.monotonic()
+        outcomes = await asyncio.gather(
+            self._fetch(client, "X", query, per_source,
+                        start_date, end_date),
+            self._fetch(client, "REDDIT", query, per_source,
+                        start_date, end_date),
+            return_exceptions=True,
+        )
+        labelled = []
+        errors = []
+        for platform, outcome in zip(("X", "Reddit"), outcomes):
+            if isinstance(outcome, Exception):
+                errors.append(outcome)
+            else:
+                labelled.extend((platform, item)
+                                  for item in outcome)
+        if len(errors) == 2:
+            raise errors[0]
+        latency = time.monotonic() - started
+        result = self.normalise(query, labelled)
+        result["results"] = result["results"][:count]
+        return result, latency
+
+    @staticmethod
+    def _normalise_item(platform, item):
+        if platform == "X":
+            user = item.get("user") or {}
+            title = (user.get("display_name")
+                     or user.get("username")
+                     or item.get("user_display_name")
+                     or item.get("username"))
+            text = item.get("text") or item.get("content") or ""
+            url = item.get("uri") or item.get("url")
+            published = (item.get("datetime")
+                         or item.get("timestamp"))
+        else:
+            title = item.get("title") or item.get("communityName")
+            text = item.get("body") or ""
+            url = item.get("url") or item.get("uri")
+            published = (item.get("createdAt")
+                         or item.get("datetime"))
+        return {
+            "title": title,
+            "url": url,
+            "published_date": published,
+            "highlights": [text] if text else [],
+            "source": platform,
+        }
+
+    @staticmethod
+    def normalise(query, labelled_items):
+        results = [DataUniverseProvider._normalise_item(platform,
+                                                        item)
+                   for platform, item in labelled_items]
+        results.sort(key=lambda r: r.get("published_date") or "",
+                     reverse=True)
+        return {
+            "query": query,
+            "results": results,
+            "summary": None,
+            "cost_usd": None,
+            "currency": None,
+            "provider": "datauniverse",
+            "subnet": 13,
         }
 
 

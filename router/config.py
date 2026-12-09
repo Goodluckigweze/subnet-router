@@ -15,6 +15,9 @@ class Settings:
     fortytwo_base_url: str = "https://api.fortytwo.network/v1"
     desearch_api_key: str = ""
     desearch_base_url: str = "https://api.desearch.ai"
+    datauniverse_api_key: str = ""
+    datauniverse_base_url: str = \
+        "https://constellation.api.cloud.macrocosmos.ai"
     hippius_access_key: str = ""
     hippius_secret_key: str = ""
     hippius_bucket: str = ""
@@ -27,6 +30,10 @@ class Settings:
     # cycles, cheap openapi.json fetches in between. At the default
     # 30 second interval, 10 cycles is one paid probe per 5 minutes.
     desearch_paid_probe_every: int = 10
+    # Data Universe probes: every documented call is a billable on
+    # demand fetch, so the real probe runs on a slow cadence only,
+    # one probe per N cycles, with the in between cycles skipped.
+    datauniverse_paid_probe_every: int = 10
     chain_refresh_s: float = 900.0
     chat_timeout_s: float = 60.0
     search_timeout_s: float = 30.0
@@ -46,6 +53,11 @@ class Settings:
             desearch_api_key=env("DESEARCH_API_KEY", ""),
             desearch_base_url=env("DESEARCH_BASE_URL",
                                   "https://api.desearch.ai"),
+            # The Data Universe docs name the key credential MC_API.
+            datauniverse_api_key=env("MC_API", ""),
+            datauniverse_base_url=env(
+                "DATAUNIVERSE_BASE_URL",
+                "https://constellation.api.cloud.macrocosmos.ai"),
             hippius_access_key=env("HIPPIUS_ACCESS_KEY", ""),
             hippius_secret_key=env("HIPPIUS_SECRET_KEY", ""),
             hippius_bucket=env("HIPPIUS_BUCKET", ""),
@@ -57,6 +69,8 @@ class Settings:
             probe_interval_s=float(env("PROBE_INTERVAL_SECONDS", "30")),
             desearch_paid_probe_every=int(
                 env("DESEARCH_PAID_PROBE_EVERY", "10")),
+            datauniverse_paid_probe_every=int(
+                env("DATAUNIVERSE_PAID_PROBE_EVERY", "10")),
             chain_refresh_s=float(env("CHAIN_REFRESH_SECONDS", "900")),
             chat_timeout_s=float(env("CHAT_TIMEOUT_SECONDS", "60")),
             search_timeout_s=float(env("SEARCH_TIMEOUT_SECONDS", "30")),

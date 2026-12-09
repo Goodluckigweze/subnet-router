@@ -1,4 +1,5 @@
-from router.chain import ChainHealthCache, fetch_subnet_health
+from router.chain import (TRACKED_NETUIDS, ChainHealthCache,
+                          fetch_subnet_health)
 
 DATA = {
     64: {"SubnetworkN": 10, "Tempo": 360,
@@ -13,6 +14,10 @@ DATA = {
          "SubnetAlphaOutEmission": 100,
          "ValidatorPermit": [True] + [False] * 2,
          "Active": [False] * 3},
+    13: {"SubnetworkN": 6, "Tempo": 360,
+         "SubnetAlphaOutEmission": 250,
+         "ValidatorPermit": [True, True] + [False] * 4,
+         "Active": [True, True] + [False] * 4},
 }
 
 
@@ -59,6 +64,22 @@ def test_cache_payload_and_collapse_detection():
     # subnet 75 has no active validators in the fixture data
     assert cache.subnet_collapsed(75) is True
     assert cache.subnet_collapsed(64) is False
+
+
+def test_sn13_is_tracked_and_fetched():
+    # Subnet 13 (Data Universe) is in the default tracked set,
+    # alongside 64, 22 and 75.
+    assert set(TRACKED_NETUIDS) == {64, 22, 75, 13}
+    snap = fetch_subnet_health(FakeSub(), netuids=(13,))
+    sn13 = snap.subnets[13]
+    assert sn13.validator_count == 2
+    assert sn13.miner_count == 4
+    assert sn13.active_validators == 2
+    cache = ChainHealthCache()
+    cache.refresh(sub=FakeSub())
+    payload = cache.status_payload()
+    assert payload["subnets"]["13"]["miner_count"] == 4
+    assert cache.subnet_collapsed(13) is False
 
 
 class BrokenSub:

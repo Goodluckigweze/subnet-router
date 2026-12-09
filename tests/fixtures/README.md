@@ -24,3 +24,15 @@ stand in for provider responses.
   (GET https://api.desearch.ai/openapi.json, fetched 2026-12-09).
   A recorded real response needs a paid API key, so this one is
   constructed from the schema, not recorded.
+- datauniverse_x_response.json and
+  datauniverse_reddit_response.json: built from Macrocosmos'
+  published Sn13Service protobuf definition (package sn13.v1,
+  OnDemandData returns status, data and meta) and the subnet's
+  published output models: the nested X post shape (text,
+  datetime, uri, user and tweet objects) and the Reddit post
+  shape (url, communityName, body, createdAt, dataType, title).
+  The X fixture also carries one item in the older flat post
+  shape, which the adapter maps as a fallback. A recorded real
+  response needs a paid MC_API key, which no one created for
+  this project, so these are constructed from the published
+  shapes, not recorded.

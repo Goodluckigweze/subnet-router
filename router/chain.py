@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 FINNEY_URL = "wss://entrypoint-finney.opentensor.ai:443"
 PALLET = "SubtensorModule"
-TRACKED_NETUIDS = (64, 22, 75)
+TRACKED_NETUIDS = (64, 22, 75, 13)
 
 PER_NETUID_ITEMS = ["SubnetworkN", "Tempo", "SubnetAlphaOutEmission",
                     "ValidatorPermit", "Active"]

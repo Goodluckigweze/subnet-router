@@ -196,6 +196,7 @@ class Registry:
                 "id": provider.id,
                 "name": provider.name,
                 "capability": provider.capability,
+                "coverage": provider.coverage,
                 "subnet": provider.netuid,
                 "simulated": provider.simulated,
                 "state": state,

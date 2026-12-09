@@ -32,16 +32,25 @@ Hackathon. The full design and feasibility record is in DESIGN.md.
   existing Fortytwo platform credits, so chat has a second real
   provider with no new spend.
 - POST /v1/search: one search shape (query, count, optional
-  summary). Routed to Desearch (subnet 22), normalised from its
-  own API shape, with the per request cost in dollars that Desearch
-  itself reports.
+  summary). Routed to Desearch (subnet 22) and Data Universe
+  (subnet 13), each normalised from its own API shape. The two
+  cover different ground: Desearch is web and social search,
+  while Data Universe is social search only and fetches X and
+  Reddit posts. They are not like for like replacements, and a
+  failover between them changes the kind of results a search
+  returns. Where Desearch reports a per request cost in dollars,
+  the router passes it through; Data Universe reports no per call
+  cost, so its answers carry none.
 - PUT and GET /v1/files/{name}: store and fetch a file. Routed to
   Hippius (subnet 75) over its S3 API, so the caller never sees S3.
 - GET /v1/status: the public scoreboard. Every provider, its state,
   its score and the parts of the score, its recent latency and
   success rate, when it was last checked, the current routing
-  choice per capability, and the on-chain health of the three
-  subnets. It reads from memory, so it stays up even when every
+  choice per capability, and the on-chain health of the four
+  subnets. Each search provider also carries a plain words
+  coverage field, so the difference between web and social
+  search and social search only is visible on the scoreboard
+  itself. It reads from memory, so it stays up even when every
   provider behind it is down.
 
 The caller uses one router key. The router holds the per provider
@@ -119,6 +128,13 @@ Every 30 seconds, using the cheapest real call each service offers:
 - Desearch: GET /openapi.json on most cycles (free), and one paid
   one page search on a fixed harmless query every 10 cycles to
   prove the full path. A paid probe never runs without a key.
+- Data Universe: every documented call is a billable on demand
+  fetch, and the service documents no free or metadata call, so
+  its probe is the cheapest real call (one X result on a fixed
+  popular keyword) on a slow cadence only, every 10 cycles by
+  default. The in between cycles are skipped and record nothing,
+  so the score never counts a check that did not happen. A probe
+  never runs without a key.
 - Hippius: an S3 HeadBucket on the router's own bucket, once
   credentials are configured.
 
@@ -126,9 +142,10 @@ Every 30 seconds, using the cheapest real call each service offers:
 
 On a slower cycle (15 minutes by default) the router reads finney
 directly, the same pinned block storage read pattern as the Miner
-Pay Scanner from track 1 of this hackathon. For subnets 64, 22 and
-75 it records the miner count, the active validators, the emission
-share and the tempo. A provider whose gateway answers but whose
+Pay Scanner from track 1 of this hackathon. For subnets 64, 22, 75
+and 13 it records the miner count, the active validators, the
+emission share and the tempo. A provider whose gateway answers
+but whose
 subnet shows no miners or no active validators on chain is marked
 degraded before it fails outright. If the chain read fails, the
 status endpoint says so plainly and shows the last good values with
@@ -141,15 +158,16 @@ still reported exactly as read.
 
 ## The simulated provider, labelled
 
-Search and storage still have one verified provider each, so
-cross provider failover inside those classes cannot be real yet.
-To prove the failover path end to end there, and to keep a last
-resort behind the real chat providers, the router ships a
-simulated chat provider: a local stub that speaks the OpenAI chat
-shape. It is labelled as a stand-in in its name, in every answer
-it gives, in the X-Simulated response header and on the status
-endpoint. It only ever serves when no real chat provider is
-available, behind both Chutes and Fortytwo.
+Storage still has one verified provider, so cross provider
+failover inside that class cannot be real yet. Search now has
+two real providers, but with different coverage, as described
+above. To prove the failover path end to end for storage, and to
+keep a last resort behind the real chat providers, the router
+ships a simulated chat provider: a local stub that speaks the
+OpenAI chat shape. It is labelled as a stand-in in its name, in
+every answer it gives, in the X-Simulated response header and on
+the status endpoint. It only ever serves when no real chat
+provider is available, behind both Chutes and Fortytwo.
 
 ## The demo kill switch
 
@@ -167,19 +185,35 @@ switch endpoints answer 503 and stay disabled.
 - Chat has two real providers today: Chutes (subnet 64) and
   Fortytwo. Fortytwo is not a Bittensor subnet; it is an OpenAI
   compatible inference API funded from the operator's existing
-  platform credits. Search and storage still have one verified
-  provider each, Desearch (subnet 22) and Hippius (subnet 75),
-  so cross provider failover inside those two classes is proven
-  with the labelled simulated provider described above, not with
-  a second real provider.
-- Phase 1 is still to come: the Chutes, Desearch and Hippius
-  accounts have not been created yet, no keys have been minted and
-  nothing has been topped up, and the Fortytwo key has not been
-  delivered to the router yet. Until then, on a fresh install the
-  real providers show as not_configured, chat is served by the
-  labelled stand-in, and search and storage answer an honest
-  503. The probes, scoring, breaker, cache and chain signal all run
-  for real in the meantime, and the Chutes probe needs no key.
+  platform credits. Search has two real providers, Desearch
+  (subnet 22) and Data Universe (subnet 13), but they cover
+  different ground (web and social versus social only), so search
+  failover is real while the kind of results can change when it
+  happens. Storage still has one verified provider, Hippius
+  (subnet 75), so cross provider failover inside storage is
+  proven with the labelled simulated provider described above,
+  not with a second real provider.
+- Data Universe is social search only: it fetches X and Reddit
+  posts by keyword or username. It has no web index, no
+  summary feature and no per call cost in its answers. Its own
+  documentation warns that username only queries and narrow or
+  low volume keywords can run long or time out, and that wider
+  date ranges return more, so the router searches a 7 day window
+  and treats a timeout as a failover worthy failure, like any
+  other provider failure. No rate limits are stated in the
+  operator documentation checked. Its docs offer a free tier
+  with 5 dollars of starter credits, and its key creation page
+  also asks for credit card details before the key dashboard
+  opens, so the free start is not card free.
+- Phase 1 is still to come: the Chutes, Desearch, Hippius and
+  Data Universe accounts have not been created yet, no keys have
+  been minted and nothing has been topped up, and the Fortytwo
+  key has not been delivered to the router yet. Until then, on a
+  fresh install the real providers show as not_configured, chat
+  is served by the labelled stand-in, and search and storage
+  answer an honest 503. The probes, scoring, breaker, cache and
+  chain signal all run for real in the meantime, and the Chutes
+  probe needs no key.
 - Desearch accepts result counts of 10, 15 or 20 only (from its own
   published API spec), so the router maps a caller's count to the
   nearest allowed value at or above it.
@@ -199,11 +233,14 @@ switch endpoints answer 503 and stay disabled.
     ./venv/bin/pip install -r requirements-dev.txt
     ./venv/bin/python -m pytest tests/ -q
 
-46 tests cover the scoring function, the circuit breaker, failover
-(including the within Chutes model fallback), the Fortytwo adapter
-and its probe gating without a key, the search cache and
-stale opt in, the 503 shape, not_configured handling, the kill
-switch, and the chain read against a fake chain. Tests use recorded
+55 tests cover the scoring function, the circuit breaker, failover
+(including the within Chutes model fallback and failover between
+the two search providers), the Fortytwo adapter and its probe
+gating without a key, the Data Universe adapter (X and Reddit
+normalisation, its minimal paid probe, and partial failure when
+one platform is down), the search cache and stale opt in, the 503
+shape, not_configured handling, the kill switch, and the chain
+read against a fake chain, subnet 13 included. Tests use recorded
 or fixture provider responses and never make live paid calls. See
 tests/fixtures/README.md for where each fixture came from.
 

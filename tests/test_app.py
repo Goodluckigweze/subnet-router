@@ -74,6 +74,37 @@ class FakeSearchProvider(Provider):
                  "subnet": 22}, 0.01)
 
 
+class FakeSocialSearchProvider(Provider):
+    capability = "search"
+    id = "datauniverse"
+    name = "Data Universe"
+    netuid = 13
+    coverage = "social search only (X and Reddit)"
+
+    def __init__(self, behavior="ok"):
+        self.behavior = behavior
+        self.calls = 0
+
+    async def probe(self, client, paid=False):
+        from router.providers import ProbeOutcome
+        return ProbeOutcome(True, 0.01, "fake", "ok")
+
+    async def search(self, client, query, count, summary):
+        self.calls += 1
+        if self.behavior == "fail":
+            raise ProviderError("server", "social search exploded",
+                                status=502)
+        return ({"query": query,
+                 "results": [{"title": "t",
+                              "url": "https://x.com/a",
+                              "published_date": None,
+                              "highlights": [],
+                              "source": "X"}],
+                 "summary": None, "cost_usd": None,
+                 "currency": None, "provider": "datauniverse",
+                 "subnet": 13}, 0.01)
+
+
 def make_client(providers, settings=None):
     app = create_app(settings=settings or Settings(),
                      providers=providers, start_background=False)
@@ -167,6 +198,41 @@ def test_no_keys_means_not_configured_and_no_fake_healthy():
     assert resp.status_code == 503
     tried = resp.json()["error"]["providers_tried"]
     assert tried[0]["state"] == "not_configured"
+
+
+def test_search_fails_over_within_the_search_class():
+    desearch = FakeSearchProvider(behavior="fail")
+    social = FakeSocialSearchProvider()
+    client, _app = make_client([desearch, social])
+    resp = client.post("/v1/search", json={"query": "bittensor"})
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "datauniverse"
+    body = resp.json()
+    assert body["provider"] == "datauniverse"
+    assert body["subnet"] == 13
+    assert body["results"][0]["source"] == "X"
+    assert desearch.calls == 1 and social.calls == 1
+
+    # and the other way round
+    social2 = FakeSocialSearchProvider(behavior="fail")
+    desearch2 = FakeSearchProvider()
+    client2, _app2 = make_client([social2, desearch2])
+    resp2 = client2.post("/v1/search", json={"query": "bittensor"})
+    assert resp2.status_code == 200
+    assert resp2.headers["x-served-by"] == "desearch"
+
+
+def test_status_presents_search_coverage_honestly():
+    client, _app = make_client(None)
+    payload = client.get("/v1/status").json()
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["datauniverse"]["state"] == "not_configured"
+    assert by_id["datauniverse"]["subnet"] == 13
+    assert by_id["desearch"]["coverage"] == "web and social search"
+    assert by_id["datauniverse"]["coverage"] == \
+        "social search only (X and Reddit)"
+    assert any("like for like" in note
+               for note in payload["notes"])
 
 
 def test_fortytwo_only_configured_chat_provider_serves():
