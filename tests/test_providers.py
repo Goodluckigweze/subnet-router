@@ -7,7 +7,8 @@ from conftest import load_fixture
 from router.config import Settings
 from router.errors import ProviderError
 from router.providers import (ChutesProvider, DesearchProvider,
-                              HippiusProvider, SimulatedChatProvider)
+                              FortytwoProvider, HippiusProvider,
+                              SimulatedChatProvider)
 
 
 def run(coro):
@@ -61,6 +62,92 @@ def test_chutes_chat_success_and_error_kinds():
     cases = [(500, "boom", "server"), (401, "no", "auth"),
              (400, "model not found", "model"),
              (400, "bad request", "client")]
+    for status, text, kind in cases:
+        with pytest.raises(ProviderError) as caught:
+            run(provider.chat(mock_client(failing(status, text)),
+                              {"model": "m", "messages": []}))
+        assert caught.value.kind == kind
+
+
+def test_fortytwo_not_configured_without_key():
+    provider = FortytwoProvider(Settings())
+    assert provider.configured is False
+    # Fortytwo is a real provider but not a subnet, so it carries
+    # no netuid and is not labelled simulated.
+    assert provider.netuid is None
+    assert provider.simulated is False
+    assert provider.capability == "chat"
+
+
+def test_fortytwo_probe_sends_key_and_reads_catalog():
+    fixture = load_fixture("fortytwo_models.json")
+    seen = {}
+
+    def handler(request):
+        assert request.url.path == "/v1/models"
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json=fixture)
+
+    provider = FortytwoProvider(
+        Settings(fortytwo_api_key="sk-ft-v1-test"))
+    outcome = run(provider.probe(mock_client(handler)))
+    assert outcome.ok
+    # Fortytwo needs the key on every request, the models list
+    # included, unlike the keyless Chutes models call.
+    assert seen["auth"] == "Bearer sk-ft-v1-test"
+    assert len(provider.catalog) == 3
+    assert "qwen/qwen3.8-27b" in provider.catalog
+
+
+def test_fortytwo_probe_reports_rejected_key():
+    def handler(request):
+        return httpx.Response(401, json={"error": {
+            "code": "invalid_api_key", "message": "bad key"}})
+
+    provider = FortytwoProvider(
+        Settings(fortytwo_api_key="sk-ft-v1-test"))
+    outcome = run(provider.probe(mock_client(handler)))
+    assert outcome.ok is False
+    assert "401" in outcome.detail
+
+
+def test_fortytwo_chat_success_and_error_kinds():
+    fixture = load_fixture("fortytwo_chat_completion.json")
+
+    def ok_handler(request):
+        assert request.headers.get("authorization") == \
+            "Bearer sk-ft-v1-test"
+        return httpx.Response(200, json=fixture)
+
+    provider = FortytwoProvider(
+        Settings(fortytwo_api_key="sk-ft-v1-test"))
+    body, latency = run(provider.chat(
+        mock_client(ok_handler),
+        {"model": "qwen/qwen3.8-27b",
+         "messages": [{"role": "user", "content": "hi"}]}))
+    assert body["choices"][0]["message"]["content"].startswith(
+        "Fortytwo")
+    assert latency >= 0
+
+    def failing(status, text):
+        def handler(request):
+            return httpx.Response(status, text=text)
+        return handler
+
+    cases = [
+        (500, "boom", "server"),
+        (401, '{"error": {"code": "invalid_api_key"}}', "auth"),
+        # Fortytwo spend limits: the account monthly limit is a
+        # 402, and a key hitting its own limit is a 429 with a
+        # billing code. Both mean this provider cannot serve but
+        # another chat provider can, so both fail over.
+        (402, '{"error": {"code": "account_spend_limit_reached"}}',
+         "auth"),
+        (429, '{"error": {"code": "billing_limit_exceeded"}}',
+         "auth"),
+        (400, "model not available", "model"),
+        (400, "bad request", "client"),
+    ]
     for status, text, kind in cases:
         with pytest.raises(ProviderError) as caught:
             run(provider.chat(mock_client(failing(status, text)),

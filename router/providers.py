@@ -1,9 +1,11 @@
 """Provider adapters.
 
-One adapter per subnet service, plus a clearly labelled simulated
-chat provider used to prove failover before a second real chat
-provider exists. Adapters raise ProviderError on failure and never
-invent a response.
+One adapter per subnet service, one adapter for Fortytwo (an
+OpenAI compatible inference API that is not a subnet, added as a
+second real chat provider), plus a clearly labelled simulated
+chat provider used as the last resort behind the real providers.
+Adapters raise ProviderError on failure and never invent a
+response.
 
 Keys come from Settings (environment variables). An adapter with no
 key reports configured as False and is never probed and never routed
@@ -158,6 +160,123 @@ class ChutesProvider(Provider):
         except (ValueError, UnicodeDecodeError):
             raise ProviderError("server",
                                 "Chutes returned an unreadable body")
+        return body, latency
+
+
+def _fortytwo_error(resp):
+    """Map a Fortytwo error response to a ProviderError.
+
+    Fortytwo reports spend limits in its own shape: HTTP 402 when
+    the account monthly spend limit is reached, and HTTP 429 with
+    a billing_limit_exceeded code when a key hits its own spend
+    limit. Both mean this provider cannot serve right now while
+    another chat provider still can, so they map to the failover
+    worthy auth kind instead of a caller fault. Everything else
+    uses the shared mapping.
+    """
+    body = (resp.text or "")[:300]
+    if resp.status_code == 402 or (
+            resp.status_code == 429 and "billing_limit" in body):
+        return ProviderError(
+            "auth",
+            f"Fortytwo stopped the call on a spend limit "
+            f"(HTTP {resp.status_code}): {body}",
+            status=resp.status_code)
+    return _http_error(resp)
+
+
+class FortytwoProvider(Provider):
+    """Fortytwo. OpenAI compatible inference, not a subnet.
+
+    A second real chat provider next to Chutes, funded from the
+    operator's existing Fortytwo platform credits. It differs from
+    Chutes in one important way: Fortytwo requires the API key on
+    every request, including the models list, so the probe sends
+    the key, and this provider is only ever probed or routed to
+    when a key is configured. The catalog from the last good probe
+    is kept, as with Chutes.
+    """
+
+    id = "fortytwo"
+    name = "Fortytwo"
+    capability = "chat"
+    netuid = None
+
+    def __init__(self, settings):
+        self.base_url = settings.fortytwo_base_url.rstrip("/")
+        self.api_key = settings.fortytwo_api_key
+        self.timeout_s = settings.chat_timeout_s
+        self.catalog = []
+
+    @property
+    def configured(self):
+        return bool(self.api_key)
+
+    def _headers(self):
+        return {"Authorization": f"Bearer {self.api_key}"}
+
+    async def probe(self, client, paid=False):
+        # Unlike the Chutes models call, this one needs the key:
+        # Fortytwo requires it on every request. The probe loop
+        # never calls this without a key configured.
+        started = time.monotonic()
+        try:
+            resp = await client.get(f"{self.base_url}/models",
+                                    headers=self._headers(),
+                                    timeout=15.0)
+        except httpx.TimeoutException:
+            return ProbeOutcome(False, None, "models",
+                                "models call timed out")
+        except httpx.HTTPError as exc:
+            return ProbeOutcome(False, None, "models",
+                                f"models call failed: {exc}")
+        latency = time.monotonic() - started
+        if resp.status_code != 200:
+            return ProbeOutcome(False, latency, "models",
+                                f"models call answered HTTP "
+                                f"{resp.status_code}")
+        try:
+            data = resp.json().get("data", [])
+            self.catalog = [m.get("id") for m in data if m.get("id")]
+        except ValueError:
+            return ProbeOutcome(False, latency, "models",
+                                "models call returned invalid JSON")
+        return ProbeOutcome(True, latency, "models",
+                            f"catalog alive, {len(self.catalog)} models")
+
+    async def chat(self, client, payload):
+        """Run one chat completion. Returns (response_json,
+        latency_to_first_byte_s). Model names pass through exactly
+        as the caller gave them."""
+        started = time.monotonic()
+        try:
+            async with client.stream(
+                    "POST", f"{self.base_url}/chat/completions",
+                    headers=self._headers(), json=payload,
+                    timeout=self.timeout_s) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    raise _fortytwo_error(resp)
+                first_byte_at = None
+                chunks = []
+                async for chunk in resp.aiter_bytes():
+                    if first_byte_at is None:
+                        first_byte_at = time.monotonic()
+                    chunks.append(chunk)
+        except httpx.TimeoutException:
+            raise ProviderError("timeout",
+                                "Fortytwo did not answer inside "
+                                "the timeout")
+        except httpx.HTTPError as exc:
+            raise ProviderError("network",
+                                f"Fortytwo request failed: {exc}")
+        latency = (first_byte_at or time.monotonic()) - started
+        try:
+            body = json.loads(b"".join(chunks).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise ProviderError("server",
+                                "Fortytwo returned an unreadable "
+                                "body")
         return body, latency
 
 

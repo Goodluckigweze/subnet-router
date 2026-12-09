@@ -1,0 +1,1 @@
+{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"Fortytwo serves open weight models over an OpenAI compatible API.","role":"assistant"}}],"created":1790000000,"id":"chatcmpl-fixture-fortytwo","model":"qwen/qwen3.8-27b","object":"chat.completion","usage":{"completion_tokens":13,"prompt_tokens":11,"total_tokens":24}}

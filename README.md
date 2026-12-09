@@ -26,7 +26,11 @@ Hackathon. The full design and feasibility record is in DESIGN.md.
 ## Routes
 
 - POST /v1/chat/completions: OpenAI compatible chat. Routed to
-  Chutes (subnet 64) today.
+  Chutes (subnet 64) and Fortytwo, which are scored against each
+  other on every request. Fortytwo is not a subnet service: it is
+  an OpenAI compatible inference API funded from the operator's
+  existing Fortytwo platform credits, so chat has a second real
+  provider with no new spend.
 - POST /v1/search: one search shape (query, count, optional
   summary). Routed to Desearch (subnet 22), normalised from its
   own API shape, with the per request cost in dollars that Desearch
@@ -68,7 +72,7 @@ probe and every real request:
   traffic), scaled.
 - 30 points: speed. Full marks at or under the per class target
   latency (chat 1.5 seconds, search 2 seconds, storage 1 second),
-  falling to zero at 4 times the target. Chat probes score the free
+  falling to zero at 4 times the target. Chat probes score the
   models call; real chat calls score time to first byte.
 - 10 points: freshness. Full marks when the last successful check
   landed within one probe interval, falling to zero at 10
@@ -109,6 +113,9 @@ Every 30 seconds, using the cheapest real call each service offers:
 - Chutes: GET /v1/models. Free and keyless. Proves the gateway and
   the catalog are alive, and refreshes the model list used for the
   model fallback.
+- Fortytwo: GET /v1/models, with the router's key. Fortytwo
+  requires a key on every request, the models list included, so
+  it is only ever probed when a key is configured.
 - Desearch: GET /openapi.json on most cycles (free), and one paid
   one page search on a fixed harmless query every 10 cycles to
   prove the full path. A paid probe never runs without a key.
@@ -134,15 +141,15 @@ still reported exactly as read.
 
 ## The simulated provider, labelled
 
-Each capability class has one verified real provider today, so
-cross provider failover inside a class cannot be real yet. To prove
-the failover path end to end, the router ships a simulated second
-chat provider: a local stub that speaks the OpenAI chat shape. It
-is labelled as a stand-in in its name, in every answer it gives, in
-the X-Simulated response header and on the status endpoint. It only
-ever serves when no real chat provider is available. It becomes
-unnecessary the day a second real chat provider passes the same
-verification the first three did.
+Search and storage still have one verified provider each, so
+cross provider failover inside those classes cannot be real yet.
+To prove the failover path end to end there, and to keep a last
+resort behind the real chat providers, the router ships a
+simulated chat provider: a local stub that speaks the OpenAI chat
+shape. It is labelled as a stand-in in its name, in every answer
+it gives, in the X-Simulated response header and on the status
+endpoint. It only ever serves when no real chat provider is
+available, behind both Chutes and Fortytwo.
 
 ## The demo kill switch
 
@@ -157,16 +164,20 @@ switch endpoints answer 503 and stay disabled.
 
 ## Honest limitations
 
-- One verified provider per capability class today: Chutes for
-  chat, Desearch for search, Hippius for storage. Three subnets,
-  three different services. Cross provider failover inside a class
-  is proven with the labelled simulated provider described above,
-  not with a second real provider.
+- Chat has two real providers today: Chutes (subnet 64) and
+  Fortytwo. Fortytwo is not a Bittensor subnet; it is an OpenAI
+  compatible inference API funded from the operator's existing
+  platform credits. Search and storage still have one verified
+  provider each, Desearch (subnet 22) and Hippius (subnet 75),
+  so cross provider failover inside those two classes is proven
+  with the labelled simulated provider described above, not with
+  a second real provider.
 - Phase 1 is still to come: the Chutes, Desearch and Hippius
   accounts have not been created yet, no keys have been minted and
-  nothing has been topped up. Until then, on a fresh install the
-  three real providers show as not_configured, chat is served by
-  the labelled stand-in, and search and storage answer an honest
+  nothing has been topped up, and the Fortytwo key has not been
+  delivered to the router yet. Until then, on a fresh install the
+  real providers show as not_configured, chat is served by the
+  labelled stand-in, and search and storage answer an honest
   503. The probes, scoring, breaker, cache and chain signal all run
   for real in the meantime, and the Chutes probe needs no key.
 - Desearch accepts result counts of 10, 15 or 20 only (from its own
@@ -188,8 +199,9 @@ switch endpoints answer 503 and stay disabled.
     ./venv/bin/pip install -r requirements-dev.txt
     ./venv/bin/python -m pytest tests/ -q
 
-41 tests cover the scoring function, the circuit breaker, failover
-(including the within Chutes model fallback), the search cache and
+46 tests cover the scoring function, the circuit breaker, failover
+(including the within Chutes model fallback), the Fortytwo adapter
+and its probe gating without a key, the search cache and
 stale opt in, the 503 shape, not_configured handling, the kill
 switch, and the chain read against a fake chain. Tests use recorded
 or fixture provider responses and never make live paid calls. See
@@ -198,7 +210,7 @@ tests/fixtures/README.md for where each fixture came from.
 ## Layout
 
 - router/app.py: the FastAPI service and routes
-- router/providers.py: the three adapters plus the simulated
+- router/providers.py: the provider adapters plus the simulated
   stand-in
 - router/core.py: per provider state, routing and the status model
 - router/scoring.py: the score as a pure, unit tested function

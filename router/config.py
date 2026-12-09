@@ -11,6 +11,8 @@ from dataclasses import dataclass
 class Settings:
     chutes_api_key: str = ""
     chutes_base_url: str = "https://llm.chutes.ai/v1"
+    fortytwo_api_key: str = ""
+    fortytwo_base_url: str = "https://api.fortytwo.network/v1"
     desearch_api_key: str = ""
     desearch_base_url: str = "https://api.desearch.ai"
     hippius_access_key: str = ""
@@ -38,6 +40,9 @@ class Settings:
             chutes_api_key=env("CHUTES_API_KEY", ""),
             chutes_base_url=env("CHUTES_BASE_URL",
                                 "https://llm.chutes.ai/v1"),
+            fortytwo_api_key=env("FORTYTWO_API_KEY", ""),
+            fortytwo_base_url=env("FORTYTWO_BASE_URL",
+                                  "https://api.fortytwo.network/v1"),
             desearch_api_key=env("DESEARCH_API_KEY", ""),
             desearch_base_url=env("DESEARCH_BASE_URL",
                                   "https://api.desearch.ai"),

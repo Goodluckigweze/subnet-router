@@ -30,8 +30,8 @@ from .config import Settings
 from .core import Registry
 from .errors import ProviderError
 from .providers import (ChutesProvider, DesearchProvider,
-                        HippiusProvider, ProbeOutcome,
-                        SimulatedChatProvider)
+                        FortytwoProvider, HippiusProvider,
+                        ProbeOutcome, SimulatedChatProvider)
 
 def _env_proxy():
     for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY",
@@ -72,6 +72,7 @@ def served_headers(provider):
 def default_providers(settings):
     return [
         ChutesProvider(settings),
+        FortytwoProvider(settings),
         DesearchProvider(settings),
         HippiusProvider(settings),
         SimulatedChatProvider(),
@@ -234,9 +235,8 @@ def create_app(settings=None, providers=None, chain_cache=None,
                 notes.append(
                     "simulated-chat is a local stand-in, not a real "
                     "subnet. It only serves chat when no real chat "
-                    "provider is available, so failover can be "
-                    "proven before a second real chat provider is "
-                    "verified.")
+                    "provider is available, as the last resort "
+                    "behind them.")
         if payload["chain"]["status"] == "error":
             notes.append(
                 "The last on-chain read failed: "

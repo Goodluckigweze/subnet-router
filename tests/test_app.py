@@ -150,6 +150,8 @@ def test_no_keys_means_not_configured_and_no_fake_healthy():
     payload = client.get("/v1/status").json()
     by_id = {p["id"]: p for p in payload["providers"]}
     assert by_id["chutes"]["state"] == "not_configured"
+    assert by_id["fortytwo"]["state"] == "not_configured"
+    assert any("Fortytwo" in note for note in payload["notes"])
     assert by_id["desearch"]["state"] == "not_configured"
     assert by_id["hippius"]["state"] == "not_configured"
     assert payload["routing"]["search"] is None
@@ -165,6 +167,43 @@ def test_no_keys_means_not_configured_and_no_fake_healthy():
     assert resp.status_code == 503
     tried = resp.json()["error"]["providers_tried"]
     assert tried[0]["state"] == "not_configured"
+
+
+def test_fortytwo_only_configured_chat_provider_serves():
+    from router.app import default_providers
+    settings = Settings(fortytwo_api_key="sk-ft-v1-test")
+    app = create_app(settings=settings,
+                     providers=default_providers(settings),
+                     start_background=False)
+    chat_fixture = load_fixture("fortytwo_chat_completion.json")
+
+    def handler(request):
+        if request.url.host == "api.fortytwo.network":
+            assert request.headers.get("authorization") == \
+                "Bearer sk-ft-v1-test"
+            return httpx.Response(200, json=chat_fixture)
+        if request.url.host == "llm.chutes.ai":
+            return httpx.Response(
+                200, json=load_fixture("chutes_models.json"))
+        return httpx.Response(404, text="unexpected host")
+
+    app.state.http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler))
+    client = TestClient(app)
+    payload = client.get("/v1/status").json()
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["fortytwo"]["state"] != "not_configured"
+    assert by_id["fortytwo"]["simulated"] is False
+    assert by_id["fortytwo"]["subnet"] is None
+    assert by_id["chutes"]["state"] == "not_configured"
+    # a real provider is the routing choice, ahead of the stand-in
+    assert payload["routing"]["chat"] == "fortytwo"
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "fortytwo"
+    assert "x-simulated" not in resp.headers
+    text = resp.json()["choices"][0]["message"]["content"]
+    assert text.startswith("Fortytwo")
 
 
 def test_search_cache_hit_fresh_bypass_and_stale_opt_in():
