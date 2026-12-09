@@ -1,0 +1,209 @@
+# Subnet Router
+
+A reliability layer in front of live Bittensor subnet services.
+
+Bittensor subnets sell useful services to the outside world: AI
+inference, web search, file storage and more. Each one is a separate
+operation with its own API, its own keys and its own uptime. A
+developer who builds on one of them carries all the risk alone: if
+that service slows down, shuts down or retires its API, the app
+breaks and there is no fallback. That has already happened. One well
+known subnet inference API now answers 410 Gone, and another subnet
+service has announced its public API closes on 1 January 2027 with
+new developer keys already shut.
+
+Subnet Router fixes that. A developer calls one endpoint, with one
+key, in one well known format. The router keeps score of which
+subnet services are up, fast and answering right now, sends each
+request to the best one, and if that one fails mid flight, quietly
+sends it to the next one. The caller sees one steady service. The
+subnets still get the traffic and the payment. The router is a front
+door, not a replacement.
+
+Built for the Build with Subnets track of the 2026 Bittensor Global
+Hackathon. The full design and feasibility record is in DESIGN.md.
+
+## Routes
+
+- POST /v1/chat/completions: OpenAI compatible chat. Routed to
+  Chutes (subnet 64) today.
+- POST /v1/search: one search shape (query, count, optional
+  summary). Routed to Desearch (subnet 22), normalised from its
+  own API shape, with the per request cost in dollars that Desearch
+  itself reports.
+- PUT and GET /v1/files/{name}: store and fetch a file. Routed to
+  Hippius (subnet 75) over its S3 API, so the caller never sees S3.
+- GET /v1/status: the public scoreboard. Every provider, its state,
+  its score and the parts of the score, its recent latency and
+  success rate, when it was last checked, the current routing
+  choice per capability, and the on-chain health of the three
+  subnets. It reads from memory, so it stays up even when every
+  provider behind it is down.
+
+The caller uses one router key. The router holds the per provider
+keys on the server side. Callers never touch a subnet, a wallet or
+TAO.
+
+## Quick start
+
+    python3 -m venv venv
+    ./venv/bin/pip install -r requirements.txt
+    cp .env.example .env   # fill in the keys you have; all optional
+    ./run.sh               # serves on port 8090
+
+Then open http://localhost:8090/v1/status for the scoreboard.
+
+Provider keys come only from environment variables (or the local
+.env file, which is never committed). A provider with no key
+configured shows as not_configured on the status endpoint. It is
+never probed and never routed to, and the router never pretends it
+is healthy.
+
+## How scoring works
+
+Each provider carries a score from 0 to 100, recomputed on every
+probe and every real request:
+
+- 50 points: success rate over the last 50 calls (probes plus real
+  traffic), scaled.
+- 30 points: speed. Full marks at or under the per class target
+  latency (chat 1.5 seconds, search 2 seconds, storage 1 second),
+  falling to zero at 4 times the target. Chat probes score the free
+  models call; real chat calls score time to first byte.
+- 10 points: freshness. Full marks when the last successful check
+  landed within one probe interval, falling to zero at 10
+  intervals.
+- 10 points: stability. Full marks with no state changes in the
+  last hour, minus 2 points per change.
+
+Routing picks the highest scored eligible provider. The score and
+its parts are printed on the status endpoint, because trust the
+router is the product and a black box score would defeat it.
+
+## Failover and the circuit breaker
+
+- A request that fails with a network error, a timeout, a provider
+  5xx or a rejected key is retried once against the next best
+  provider in the class. The response carries an X-Served-By header
+  naming the provider that actually served it, so failover is
+  visible, not magic.
+- Inside Chutes, if the requested model errors, the router retries
+  once with a named equivalent model taken from the live catalog
+  and says so in the X-Model-Fallback header.
+- A provider that fails 3 probes in a row leaves rotation for 60
+  seconds, then gets one trial probe. Success returns it. Failure
+  doubles the wait, up to 15 minutes.
+- When everything in a class is down, the router answers 503 in the
+  route's normal error shape, naming the providers tried and their
+  last known states, with a retry hint taken from the breaker
+  timers. It never fabricates an answer.
+- Search results are cached for 10 minutes. Stale results are only
+  served when the caller opts in with the X-Allow-Stale header, and
+  the response is then labelled stale with its age. Chat is never
+  cached. Files pass through with no local copy kept.
+
+## Probes
+
+Every 30 seconds, using the cheapest real call each service offers:
+
+- Chutes: GET /v1/models. Free and keyless. Proves the gateway and
+  the catalog are alive, and refreshes the model list used for the
+  model fallback.
+- Desearch: GET /openapi.json on most cycles (free), and one paid
+  one page search on a fixed harmless query every 10 cycles to
+  prove the full path. A paid probe never runs without a key.
+- Hippius: an S3 HeadBucket on the router's own bucket, once
+  credentials are configured.
+
+## On-chain health
+
+On a slower cycle (15 minutes by default) the router reads finney
+directly, the same pinned block storage read pattern as the Miner
+Pay Scanner from track 1 of this hackathon. For subnets 64, 22 and
+75 it records the miner count, the active validators, the emission
+share and the tempo. A provider whose gateway answers but whose
+subnet shows no miners or no active validators on chain is marked
+degraded before it fails outright. If the chain read fails, the
+status endpoint says so plainly and shows the last good values with
+their block number. Nothing is invented.
+
+One honest note: at the time of writing, every subnet's per block
+alpha emission on finney is the same value, so emission share is
+currently uniform across subnets and carries little signal. It is
+still reported exactly as read.
+
+## The simulated provider, labelled
+
+Each capability class has one verified real provider today, so
+cross provider failover inside a class cannot be real yet. To prove
+the failover path end to end, the router ships a simulated second
+chat provider: a local stub that speaks the OpenAI chat shape. It
+is labelled as a stand-in in its name, in every answer it gives, in
+the X-Simulated response header and on the status endpoint. It only
+ever serves when no real chat provider is available. It becomes
+unnecessary the day a second real chat provider passes the same
+verification the first three did.
+
+## The demo kill switch
+
+POST /v1/admin/break-subnet-64, protected by the admin key in the
+ROUTER_ADMIN_KEY environment variable (header X-Admin-Key), takes
+Subnet 64 out of rotation. The next chat request visibly fails over
+and the scoreboard shows the subnet out of rotation. POST
+/v1/admin/providers/chutes/restore brings it back. The same kill
+and restore endpoints exist for every provider under
+/v1/admin/providers/{id}/. If no admin key is configured, the kill
+switch endpoints answer 503 and stay disabled.
+
+## Honest limitations
+
+- One verified provider per capability class today: Chutes for
+  chat, Desearch for search, Hippius for storage. Three subnets,
+  three different services. Cross provider failover inside a class
+  is proven with the labelled simulated provider described above,
+  not with a second real provider.
+- Phase 1 is still to come: the Chutes, Desearch and Hippius
+  accounts have not been created yet, no keys have been minted and
+  nothing has been topped up. Until then, on a fresh install the
+  three real providers show as not_configured, chat is served by
+  the labelled stand-in, and search and storage answer an honest
+  503. The probes, scoring, breaker, cache and chain signal all run
+  for real in the meantime, and the Chutes probe needs no key.
+- Desearch accepts result counts of 10, 15 or 20 only (from its own
+  published API spec), so the router maps a caller's count to the
+  nearest allowed value at or above it.
+- Chat streaming is not supported yet. Requests with stream set to
+  true get a clear 400 saying so, rather than a wrong answer.
+- Whether the providers' terms treat a billing router as resale is
+  still to be confirmed with each provider in Phase 1. If needed,
+  the product shape becomes bring your own keys, where the router
+  holds the user's own provider keys and charges only for the
+  routing layer.
+- The router's provider calls honor the standard HTTPS_PROXY style
+  environment variables when the operator sets them, and go direct
+  otherwise.
+
+## Tests
+
+    ./venv/bin/pip install -r requirements-dev.txt
+    ./venv/bin/python -m pytest tests/ -q
+
+41 tests cover the scoring function, the circuit breaker, failover
+(including the within Chutes model fallback), the search cache and
+stale opt in, the 503 shape, not_configured handling, the kill
+switch, and the chain read against a fake chain. Tests use recorded
+or fixture provider responses and never make live paid calls. See
+tests/fixtures/README.md for where each fixture came from.
+
+## Layout
+
+- router/app.py: the FastAPI service and routes
+- router/providers.py: the three adapters plus the simulated
+  stand-in
+- router/core.py: per provider state, routing and the status model
+- router/scoring.py: the score as a pure, unit tested function
+- router/breaker.py: the circuit breaker
+- router/cache.py: the search cache
+- router/chain.py: the on-chain health read
+- router/config.py: settings from environment variables
+- DESIGN.md: the design and feasibility record this was built from
