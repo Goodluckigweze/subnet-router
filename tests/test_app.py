@@ -1,0 +1,269 @@
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import load_fixture
+from router.app import create_app
+from router.config import Settings
+from router.errors import ProviderError
+from router.providers import Provider, SimulatedChatProvider
+
+
+class FakeChatProvider(Provider):
+    capability = "chat"
+
+    def __init__(self, pid, behavior="ok", netuid=None):
+        self.id = pid
+        self.name = f"Fake {pid}"
+        self.netuid = netuid
+        self.behavior = behavior
+        self.calls = 0
+
+    async def probe(self, client, paid=False):
+        from router.providers import ProbeOutcome
+        return ProbeOutcome(True, 0.01, "fake", "ok")
+
+    async def chat(self, client, payload):
+        self.calls += 1
+        if self.behavior == "server_error":
+            raise ProviderError("server", "fake provider exploded",
+                                status=500)
+        if self.behavior == "timeout":
+            raise ProviderError("timeout", "fake provider timed out")
+        if self.behavior == "client_error":
+            raise ProviderError("client", "bad request shape",
+                                status=400)
+        body = {
+            "id": "chatcmpl-fake",
+            "object": "chat.completion",
+            "model": payload.get("model"),
+            "choices": [{"index": 0,
+                         "message": {"role": "assistant",
+                                     "content": f"answer from "
+                                                f"{self.id}"},
+                         "finish_reason": "stop"}],
+        }
+        return body, 0.01
+
+
+class FakeSearchProvider(Provider):
+    capability = "search"
+    id = "desearch"
+    name = "Desearch"
+    netuid = 22
+
+    def __init__(self, behavior="ok"):
+        self.behavior = behavior
+        self.calls = 0
+
+    async def probe(self, client, paid=False):
+        from router.providers import ProbeOutcome
+        return ProbeOutcome(True, 0.01, "fake", "ok")
+
+    async def search(self, client, query, count, summary):
+        self.calls += 1
+        if self.behavior == "fail":
+            raise ProviderError("server", "search exploded",
+                                status=502)
+        return ({"query": query,
+                 "results": [{"title": "t", "url": "https://x.example",
+                              "published_date": None,
+                              "highlights": []}],
+                 "summary": None, "cost_usd": 0.003,
+                 "currency": "USD", "provider": "desearch",
+                 "subnet": 22}, 0.01)
+
+
+def make_client(providers, settings=None):
+    app = create_app(settings=settings or Settings(),
+                     providers=providers, start_background=False)
+    return TestClient(app), app
+
+
+CHAT_BODY = {"model": "some-model",
+             "messages": [{"role": "user", "content": "hello"}]}
+
+
+def test_failover_to_next_provider_names_who_served():
+    bad = FakeChatProvider("badchat", behavior="server_error")
+    good = FakeChatProvider("goodchat", behavior="ok")
+    client, _app = make_client([bad, good])
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "goodchat"
+    assert resp.json()["choices"][0]["message"]["content"] == \
+        "answer from goodchat"
+    assert bad.calls == 1 and good.calls == 1
+
+
+def test_client_error_does_not_fail_over():
+    bad_request = FakeChatProvider("picky", behavior="client_error")
+    good = FakeChatProvider("goodchat", behavior="ok")
+    client, _app = make_client([bad_request, good])
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.status_code == 400
+    assert good.calls == 0
+
+
+def test_all_down_gives_honest_503_shape():
+    bad = FakeChatProvider("badchat", behavior="timeout")
+    client, _app = make_client([bad])
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.status_code == 503
+    err = resp.json()["error"]
+    assert err["providers_tried"][0]["provider"] == "badchat"
+    assert "state" in err["providers_tried"][0]
+    assert err["retry_after_seconds"] >= 1
+    assert resp.headers["retry-after"] == str(
+        err["retry_after_seconds"])
+
+
+def test_simulated_only_serves_when_real_is_unavailable():
+    real = FakeChatProvider("realchat", behavior="ok")
+    sim = SimulatedChatProvider()
+    client, _app = make_client([real, sim])
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.headers["x-served-by"] == "realchat"
+
+    real.behavior = "server_error"
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "simulated-chat"
+    assert resp.headers["x-simulated"] == "true"
+    text = resp.json()["choices"][0]["message"]["content"]
+    assert text.startswith("SIMULATED RESPONSE")
+
+
+def test_status_marks_simulated_and_routing_choice():
+    real = FakeChatProvider("realchat", behavior="ok")
+    client, _app = make_client([real, SimulatedChatProvider()])
+    payload = client.get("/v1/status").json()
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["simulated-chat"]["simulated"] is True
+    assert "stand-in" in by_id["simulated-chat"]["name"]
+    assert payload["routing"]["chat"] == "realchat"
+    assert any("stand-in" in note for note in payload["notes"])
+
+
+def test_no_keys_means_not_configured_and_no_fake_healthy():
+    client, _app = make_client(None)
+    payload = client.get("/v1/status").json()
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["chutes"]["state"] == "not_configured"
+    assert by_id["desearch"]["state"] == "not_configured"
+    assert by_id["hippius"]["state"] == "not_configured"
+    assert payload["routing"]["search"] is None
+    assert payload["routing"]["storage"] is None
+    # chat falls back to the labelled stand-in, never to a fake real
+    # provider answer
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.headers["x-served-by"] == "simulated-chat"
+    # search and files answer an honest 503
+    resp = client.post("/v1/search", json={"query": "bittensor"})
+    assert resp.status_code == 503
+    resp = client.put("/v1/files/a.txt", content=b"x")
+    assert resp.status_code == 503
+    tried = resp.json()["error"]["providers_tried"]
+    assert tried[0]["state"] == "not_configured"
+
+
+def test_search_cache_hit_fresh_bypass_and_stale_opt_in():
+    search = FakeSearchProvider()
+    client, app = make_client([search])
+    first = client.post("/v1/search", json={"query": "Bittensor"})
+    assert first.headers["x-cache"] == "miss"
+    second = client.post("/v1/search", json={"query": "bittensor"})
+    assert second.headers["x-cache"] == "hit"
+    assert search.calls == 1
+    third = client.post("/v1/search",
+                        json={"query": "bittensor", "fresh": True})
+    assert third.headers["x-cache"] == "miss"
+    assert search.calls == 2
+
+    # age the cached entry past the TTL, then break the provider
+    cache = app.state.search_cache
+    for entry in cache._entries.values():
+        entry["stored_at"] -= 100000
+    search.behavior = "fail"
+    refused = client.post("/v1/search",
+                          json={"query": "bittensor", "fresh": True})
+    assert refused.status_code == 503
+    stale = client.post("/v1/search", json={"query": "bittensor"},
+                        headers={"X-Allow-Stale": "true"})
+    assert stale.status_code == 200
+    assert stale.headers["x-stale"] == "true"
+    assert stale.json()["stale"] is True
+    assert stale.json()["stale_age_seconds"] > 600
+
+
+def test_kill_switch_needs_admin_key_and_removes_provider():
+    settings = Settings(admin_key="sekret")
+    real = FakeChatProvider("chutes", behavior="ok", netuid=64)
+    client, _app = make_client([real, SimulatedChatProvider()],
+                               settings=settings)
+    refused = client.post("/v1/admin/break-subnet-64", json={})
+    assert refused.status_code == 403
+    killed = client.post("/v1/admin/break-subnet-64", json={},
+                         headers={"X-Admin-Key": "sekret"})
+    assert killed.status_code == 200
+    assert killed.json()["killed"] is True
+    payload = client.get("/v1/status").json()
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["chutes"]["state"] == "killed"
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.headers["x-served-by"] == "simulated-chat"
+    restored = client.post(
+        "/v1/admin/providers/chutes/restore", json={},
+        headers={"X-Admin-Key": "sekret"})
+    assert restored.json()["killed"] is False
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.headers["x-served-by"] == "chutes"
+
+
+def test_admin_disabled_without_admin_key():
+    client, _app = make_client([FakeChatProvider("chutes")])
+    resp = client.post("/v1/admin/break-subnet-64", json={})
+    assert resp.status_code == 503
+    assert "not configured" in resp.json()["error"]["message"]
+
+
+def test_router_key_auth_when_configured():
+    settings = Settings(router_api_key="routerkey")
+    client, _app = make_client([FakeChatProvider("only")],
+                               settings=settings)
+    assert client.post("/v1/chat/completions",
+                       json=CHAT_BODY).status_code == 401
+    ok = client.post("/v1/chat/completions", json=CHAT_BODY,
+                     headers={"Authorization": "Bearer routerkey"})
+    assert ok.status_code == 200
+    # status stays public
+    assert client.get("/v1/status").status_code == 200
+
+
+def test_model_fallback_within_chutes(monkeypatch):
+    from router.providers import ChutesProvider
+    settings = Settings(chutes_api_key="cpk_test")
+    chutes = ChutesProvider(settings)
+    chutes.catalog = ["model-a", "model-b"]
+    models_fixture = load_fixture("chutes_chat_completion.json")
+
+    def handler(request):
+        import json as jsonlib
+        payload = jsonlib.loads(request.content)
+        if payload.get("model") == "model-a":
+            return httpx.Response(400, text="model not available")
+        return httpx.Response(200, json=models_fixture)
+
+    app = create_app(settings=settings, providers=[chutes],
+                     start_background=False)
+    app.state.http_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler))
+    client = TestClient(app)
+    resp = client.post("/v1/chat/completions",
+                       json={"model": "model-a",
+                             "messages": [{"role": "user",
+                                           "content": "hi"}]})
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "chutes"
+    assert resp.headers["x-model-fallback"] == \
+        "requested model-a, served model-b"

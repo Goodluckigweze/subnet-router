@@ -1,0 +1,178 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "google/gemma-4-26B-A4B-it-TEE",
+   "root": "nvidia/Gemma-4-26B-A4B-NVFP4",
+   "price": {
+    "input": {
+     "tao": 0.00033357648245608743,
+     "usd": 0.0498
+    },
+    "output": {
+     "tao": 0.0010650333476007613,
+     "usd": 0.159
+    },
+    "input_cache_read": {
+     "tao": 9.006565026314361e-05,
+     "usd": 0.013446
+    }
+   },
+   "object": "model",
+   "parent": null,
+   "created": 1796856750,
+   "pricing": {
+    "prompt": 0.0498,
+    "completion": 0.159,
+    "input_cache_read": 0.013446
+   },
+   "chute_id": "b7b1b4f3-284f-52f6-99c1-65097fab1ad5",
+   "owned_by": "sglang",
+   "openrouter": {
+    "slug": "google/gemma-4-26b-a4b-it"
+   },
+   "quantization": "fp4",
+   "max_model_len": 262144,
+   "context_length": 262144,
+   "hugging_face_id": "google/gemma-4-26B-A4B-it",
+   "input_modalities": [
+    "text",
+    "image"
+   ],
+   "max_output_length": 65536,
+   "output_modalities": [
+    "text"
+   ],
+   "supported_features": [
+    "json_mode",
+    "tools",
+    "structured_outputs",
+    "reasoning"
+   ],
+   "confidential_compute": true,
+   "supported_sampling_parameters": [
+    "temperature",
+    "top_p",
+    "top_k",
+    "repetition_penalty",
+    "frequency_penalty",
+    "presence_penalty",
+    "stop"
+   ]
+  },
+  {
+   "id": "google/gemma-4-31B-turbo-TEE",
+   "root": "nvidia/Gemma-4-31B-IT-NVFP4",
+   "price": {
+    "input": {
+     "tao": 0.0009243685658421702,
+     "usd": 0.138
+    },
+    "output": {
+     "tao": 0.0024783794881275576,
+     "usd": 0.37
+    },
+    "input_cache_read": {
+     "tao": 0.0005453774538468805,
+     "usd": 0.08142000000000002
+    }
+   },
+   "object": "model",
+   "parent": null,
+   "created": 1796856751,
+   "pricing": {
+    "prompt": 0.138,
+    "completion": 0.37,
+    "input_cache_read": 0.08142000000000002
+   },
+   "chute_id": "42ee92ba-a537-5a73-8741-876067750db7",
+   "owned_by": "sglang",
+   "quantization": "fp4",
+   "max_model_len": 262144,
+   "context_length": 131072,
+   "discount_to_user": 0.2,
+   "input_modalities": [
+    "text",
+    "image"
+   ],
+   "max_output_length": 65536,
+   "output_modalities": [
+    "text"
+   ],
+   "supported_features": [
+    "json_mode",
+    "tools",
+    "structured_outputs",
+    "reasoning"
+   ],
+   "confidential_compute": true,
+   "supported_sampling_parameters": [
+    "temperature",
+    "top_p",
+    "top_k",
+    "repetition_penalty",
+    "frequency_penalty",
+    "presence_penalty",
+    "stop",
+    "seed"
+   ]
+  },
+  {
+   "id": "Qwen/Qwen3.8-27B-TEE",
+   "root": "Qwen/Qwen3.8-27B-FP8",
+   "price": {
+    "input": {
+     "tao": 0.00022774297999009988,
+     "usd": 0.034
+    },
+    "output": {
+     "tao": 0.009645585034874818,
+     "usd": 1.44
+    },
+    "input_cache_read": {
+     "tao": 0.00010931663039524795,
+     "usd": 0.01632
+    }
+   },
+   "object": "model",
+   "parent": null,
+   "created": 1796856751,
+   "pricing": {
+    "prompt": 0.034,
+    "completion": 1.44,
+    "input_cache_read": 0.01632
+   },
+   "chute_id": "9ecb73cc-909b-5334-9cd8-74985945cff5",
+   "owned_by": "sglang",
+   "quantization": "fp8",
+   "max_model_len": 262144,
+   "context_length": 262144,
+   "discount_to_user": 0,
+   "input_modalities": [
+    "text",
+    "image"
+   ],
+   "max_output_length": 65536,
+   "output_modalities": [
+    "text"
+   ],
+   "supported_features": [
+    "json_mode",
+    "tools",
+    "structured_outputs",
+    "reasoning"
+   ],
+   "confidential_compute": true,
+   "supported_sampling_parameters": [
+    "temperature",
+    "top_p",
+    "top_k",
+    "repetition_penalty",
+    "frequency_penalty",
+    "presence_penalty",
+    "stop",
+    "seed"
+   ]
+  }
+ ]
+}

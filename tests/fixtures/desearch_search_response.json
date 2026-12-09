@@ -1,0 +1,35 @@
+{
+ "results": [
+  {
+   "url": "https://example.org/bittensor-news",
+   "title": "Bittensor news",
+   "published_date": "2026-12-01",
+   "highlights": [
+    "Bittensor subnets ship new services."
+   ],
+   "page_text": null
+  },
+  {
+   "url": "https://example.net/subnet-64",
+   "title": "Subnet 64 overview",
+   "published_date": "2026-11-20",
+   "highlights": [
+    "Chutes runs inference on subnet 64."
+   ],
+   "page_text": null
+  }
+ ],
+ "summary": {
+  "text": "Two sources mention Bittensor services.",
+  "citations": [
+   "https://example.org/bittensor-news"
+  ]
+ },
+ "meta": {
+  "notices": []
+ },
+ "cost_usd": 0.003,
+ "usage_count": 10,
+ "service": "search",
+ "currency": "USD"
+}
