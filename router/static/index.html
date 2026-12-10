@@ -374,9 +374,12 @@
                   || "Unknown error") + "</p>" + tried + "</div>";
           return;
         }
-        var servedBy = out.headers.get("X-Served-By") || "unknown";
-        var subnet = out.headers.get("X-Served-Subnet");
-        var simulated = out.headers.get("X-Simulated") === "true"
+        var servedBy = out.headers.get("X-Router-Served-By")
+          || out.headers.get("X-Served-By") || "unknown";
+        var subnet = out.headers.get("X-Router-Served-Subnet")
+          || out.headers.get("X-Served-Subnet");
+        var simulated = out.headers.get("X-Router-Simulated") === "true"
+          || out.headers.get("X-Simulated") === "true"
           || out.data.simulated === true;
         var fallback = out.headers.get("X-Model-Fallback");
         var choice = (out.data.choices && out.data.choices[0]
@@ -384,6 +387,7 @@
         var text = choice.content || "(no answer text)";
         var badge = "Served by " + servedBy
           + (subnet ? " (Subnet " + subnet + ")" : " (not a subnet)")
+          + (out.data.model ? ", model " + out.data.model : "")
           + " in " + out.latencyMs + " ms";
         var html = '<div class="answer' + (simulated ? " simulated" : "")
           + '"><p class="meta"><strong>' + esc(badge) + "</strong></p>"
@@ -443,10 +447,11 @@
                   || "Unknown error") + "</p>" + tried + "</div>";
           return;
         }
-        var servedBy = out.headers.get("X-Served-By") || out.data.provider
+        var servedBy = out.headers.get("X-Router-Served-By")
+          || out.headers.get("X-Served-By") || out.data.provider
           || "unknown";
-        var subnet = out.headers.get("X-Served-Subnet")
-          || out.data.subnet;
+        var subnet = out.headers.get("X-Router-Served-Subnet")
+          || out.headers.get("X-Served-Subnet") || out.data.subnet;
         var cache = out.headers.get("X-Cache");
         var stale = out.headers.get("X-Stale") === "true";
         var cost = out.data.cost_usd;

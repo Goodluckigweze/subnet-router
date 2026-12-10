@@ -63,11 +63,17 @@ def error_body(message, providers_tried=None, retry_after=None,
 
 
 def served_headers(provider):
-    headers = {"X-Served-By": provider.id}
+    # X-Router-* mirrors exist because some hosting tunnels
+    # overwrite X-Served-By with their own name, which would hide
+    # who actually served the answer on the demo page.
+    headers = {"X-Served-By": provider.id,
+               "X-Router-Served-By": provider.id}
     if provider.netuid is not None:
         headers["X-Served-Subnet"] = str(provider.netuid)
+        headers["X-Router-Served-Subnet"] = str(provider.netuid)
     if provider.simulated:
         headers["X-Simulated"] = "true"
+        headers["X-Router-Simulated"] = "true"
     return headers
 
 
@@ -398,7 +404,8 @@ def create_app(settings=None, providers=None, chain_cache=None,
                                                     summary)
             if entry is not None and is_fresh:
                 headers = {"X-Cache": "hit",
-                           "X-Served-By": entry["provider_id"]}
+                           "X-Served-By": entry["provider_id"],
+                           "X-Router-Served-By": entry["provider_id"]}
                 return JSONResponse(entry["payload"], headers=headers)
         tried = []
         for runtime in registry.eligible("search", chain_cache):
@@ -429,7 +436,8 @@ def create_app(settings=None, providers=None, chain_cache=None,
                 stale_payload["stale_age_seconds"] = int(age)
                 headers = {"X-Stale": "true",
                            "X-Stale-Age-Seconds": str(int(age)),
-                           "X-Served-By": entry["provider_id"]}
+                           "X-Served-By": entry["provider_id"],
+                           "X-Router-Served-By": entry["provider_id"]}
                 return JSONResponse(stale_payload, headers=headers)
         return unavailable("search",
                            tried + skipped_entries("search"))

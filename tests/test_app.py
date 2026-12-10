@@ -162,6 +162,7 @@ def test_no_model_named_uses_provider_default_not_stand_in():
     resp = client.post("/v1/chat/completions", json=body)
     assert resp.status_code == 200
     assert resp.headers["x-served-by"] == "realchat"
+    assert resp.headers["x-router-served-by"] == "realchat"
     assert resp.headers["x-model-default"] == "real-default-model"
     assert "x-simulated" not in resp.headers
     assert real.last_payload["model"] == "real-default-model"
