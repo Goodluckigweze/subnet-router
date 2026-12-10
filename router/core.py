@@ -149,9 +149,16 @@ class Registry:
     def eligible(self, capability, chain_cache=None):
         """Providers in a class that may serve now, best first.
 
-        Real providers always sort ahead of a simulated stand-in.
+        Scores order real providers against other real providers,
+        and simulated providers against other simulated providers.
+        They never order a simulated stand-in ahead of a real
+        provider: every eligible real provider comes first, even
+        when the stand-in has the higher score or lower latency.
+        The stand-in is therefore only reached when no eligible
+        real provider can serve the request.
         """
-        candidates = []
+        real_candidates = []
+        simulated_candidates = []
         for runtime in self.runtimes.values():
             provider = runtime.provider
             if provider.capability != capability:
@@ -161,9 +168,13 @@ class Registry:
             if not runtime.breaker.peek_allow():
                 continue
             score, _parts = self.score(runtime)
-            candidates.append((provider.simulated, -score, runtime))
-        candidates.sort(key=lambda item: (item[0], item[1]))
-        return [runtime for _sim, _neg, runtime in candidates]
+            candidates = (simulated_candidates if provider.simulated
+                          else real_candidates)
+            candidates.append((-score, runtime))
+        real_candidates.sort(key=lambda item: item[0])
+        simulated_candidates.sort(key=lambda item: item[0])
+        return [runtime for _neg_score, runtime
+                in real_candidates + simulated_candidates]
 
     def routing_choice(self, capability, chain_cache=None):
         chosen = self.eligible(capability, chain_cache)

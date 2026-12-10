@@ -99,9 +99,13 @@ probe and every real request:
 - 10 points: stability. Full marks with no state changes in the
   last hour, minus 2 points per change.
 
-Routing picks the highest scored eligible provider. The score and
-its parts are printed on the status endpoint, because trust the
-router is the product and a black box score would defeat it.
+Routing picks the highest scored eligible real provider. Scores
+stay exactly as measured, but they never put the simulated
+stand-in ahead of a real provider: every eligible real provider
+is tried before the stand-in, even when the stand-in scores 100
+or answers faster. The score and its parts are printed on the
+status endpoint, because trust the router is the product and a
+black box score would defeat it.
 
 ## Failover and the circuit breaker
 
@@ -245,11 +249,12 @@ so instead of pretending the button works.
     ./venv/bin/pip install -r requirements-dev.txt
     ./venv/bin/python -m pytest tests/ -q
 
-60 tests cover the scoring function, the circuit breaker, failover
+63 tests cover the scoring function, the circuit breaker, failover
 (including the within Chutes model fallback, the blank model
-default route and failover between the two search providers), the
-Fortytwo adapter and its probe
-gating without a key, the Data Universe adapter (X and Reddit
+default route, real providers always ranking ahead of the
+simulated stand-in and failover between the two search
+providers), the Fortytwo adapter and its probe gating without a
+key, the Data Universe adapter (X and Reddit
 normalisation, its minimal paid probe, and partial failure when
 one platform is down), the search cache and stale opt in, the 503
 shape, not_configured handling, the kill switch, the chain

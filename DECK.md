@@ -58,9 +58,12 @@ success rate over the last 50 calls, 30 speed against a per
 class target, 10 freshness, 10 stability. Probes run every 30
 seconds using the cheapest real call each service offers. A
 provider that fails 3 probes in a row leaves rotation for 60
-seconds, then earns its way back with one trial probe. The score
-and its parts are printed on the status endpoint, because trust
-the router is the product and a black box score would defeat it.
+seconds, then earns its way back with one trial probe. Scores
+order real providers against each other, but they never put the
+simulated stand-in ahead of a real provider, even on a tie or a
+faster local answer. The score and its parts are printed on the
+status endpoint, because trust the router is the product and a
+black box score would defeat it.
 
 ## Slide 6: Failover you can see
 
@@ -98,9 +101,10 @@ in the README, not in a footnote nobody reads.
 
 ## Slide 9: Proof
 
-60 automated tests cover scoring, the circuit breaker, failover
+63 automated tests cover scoring, the circuit breaker, failover
 between providers, the within Chutes model fallback, the blank
-model default route, search normalisation and cache rules, the
+model default route, real providers always ranking ahead of the
+simulated stand-in, search normalisation and cache rules, the
 503 shape, the kill switch, the chain read against a fake chain
 and the demo page. Tests use recorded fixtures and never make
 live paid calls. The demo page carries a red Break Subnet 64

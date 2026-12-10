@@ -6,14 +6,15 @@ from conftest import load_fixture
 from router.app import create_app
 from router.config import Settings
 from router.errors import ProviderError
-from router.providers import Provider, SimulatedChatProvider
+from router.providers import (ProbeOutcome, Provider,
+                              SimulatedChatProvider)
 
 
 class FakeChatProvider(Provider):
     capability = "chat"
 
     def __init__(self, pid, behavior="ok", netuid=None,
-                 default=None):
+                 default=None, configured=True, latency=0.01):
         self.id = pid
         self.name = f"Fake {pid}"
         self.netuid = netuid
@@ -21,6 +22,12 @@ class FakeChatProvider(Provider):
         self.calls = 0
         self.default = default
         self.last_payload = None
+        self._configured = configured
+        self.latency = latency
+
+    @property
+    def configured(self):
+        return self._configured
 
     def default_model(self):
         return self.default
@@ -50,7 +57,17 @@ class FakeChatProvider(Provider):
                                                 f"{self.id}"},
                          "finish_reason": "stop"}],
         }
-        return body, 0.01
+        return body, self.latency
+
+
+class CountingSimulatedChatProvider(SimulatedChatProvider):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    async def chat(self, client, payload):
+        self.calls += 1
+        return await super().chat(client, payload)
 
 
 class FakeSearchProvider(Provider):
@@ -149,6 +166,97 @@ def test_no_model_named_uses_provider_default_not_stand_in():
     assert "x-simulated" not in resp.headers
     assert real.last_payload["model"] == "real-default-model"
     assert resp.json()["model"] == "real-default-model"
+
+
+def seed_healthy(app, provider_id, latency):
+    registry = app.state.registry
+    registry.record_probe(
+        registry.runtimes[provider_id],
+        ProbeOutcome(True, latency, "fake", "ok"))
+
+
+def test_blank_model_real_provider_beats_faster_stand_in_on_tie():
+    # Regression from the unrecorded demo run on 2026-12-10. Both
+    # providers score 100 and the local stand-in is faster, but a
+    # healthy real provider must still serve a blank model call.
+    real = FakeChatProvider("realchat", behavior="ok",
+                            default="real-default-model",
+                            latency=1.4)
+    sim = CountingSimulatedChatProvider()
+    client, app = make_client([sim, real])
+    seed_healthy(app, "realchat", 1.4)
+    seed_healthy(app, "simulated-chat", 0.001)
+
+    status = client.get("/v1/status").json()
+    by_id = {p["id"]: p for p in status["providers"]}
+    assert by_id["realchat"]["score"] == 100.0
+    assert by_id["simulated-chat"]["score"] == 100.0
+    assert by_id["simulated-chat"]["avg_latency_seconds"] < \
+        by_id["realchat"]["avg_latency_seconds"]
+    assert status["routing"]["chat"] == "realchat"
+
+    body = {"messages": [{"role": "user", "content": "hello"}]}
+    resp = client.post("/v1/chat/completions", json=body)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "realchat"
+    assert resp.headers["x-model-default"] == "real-default-model"
+    assert "x-simulated" not in resp.headers
+    assert real.calls == 1
+    assert sim.calls == 0
+
+
+def test_stand_in_serves_when_real_is_down_or_not_configured():
+    sim = CountingSimulatedChatProvider()
+    real = FakeChatProvider("realchat", behavior="ok",
+                            default="real-default-model")
+    client, app = make_client([sim, real])
+    seed_healthy(app, "simulated-chat", 0.001)
+    registry = app.state.registry
+    for _ in range(3):
+        registry.record_probe(
+            registry.runtimes["realchat"],
+            ProbeOutcome(False, None, "fake", "down"))
+
+    body = {"messages": [{"role": "user", "content": "hello"}]}
+    resp = client.post("/v1/chat/completions", json=body)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "simulated-chat"
+    assert resp.headers["x-simulated"] == "true"
+    assert real.calls == 0
+    assert sim.calls == 1
+
+    sim = CountingSimulatedChatProvider()
+    real = FakeChatProvider("realchat", behavior="ok",
+                            default="real-default-model",
+                            configured=False)
+    client, app = make_client([sim, real])
+    seed_healthy(app, "simulated-chat", 0.001)
+    resp = client.post("/v1/chat/completions", json=body)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "simulated-chat"
+    assert resp.headers["x-simulated"] == "true"
+    assert real.calls == 0
+    assert sim.calls == 1
+
+
+def test_named_model_routing_unchanged_by_stand_in_score():
+    real = FakeChatProvider("realchat", behavior="ok",
+                            default="real-default-model",
+                            latency=1.4)
+    sim = CountingSimulatedChatProvider()
+    client, app = make_client([sim, real])
+    seed_healthy(app, "realchat", 1.4)
+    seed_healthy(app, "simulated-chat", 0.001)
+
+    resp = client.post("/v1/chat/completions", json=CHAT_BODY)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "realchat"
+    assert "x-model-default" not in resp.headers
+    assert "x-simulated" not in resp.headers
+    assert real.last_payload["model"] == "some-model"
+    assert resp.json()["model"] == "some-model"
+    assert real.calls == 1
+    assert sim.calls == 0
 
 
 def test_client_error_does_not_fail_over():

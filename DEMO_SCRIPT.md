@@ -50,8 +50,8 @@ leave the model field blank, send. Show the answer and the
 served by line.
 
 Voiceover: "One call, OpenAI format, and I am not even naming a
-model. The router picks the best scored provider, supplies that
-provider's own default model, and tells me exactly who served
+model. The router picks the best scored real provider, supplies
+that provider's own default model, and tells me exactly who served
 the answer and which model it used. That is a real answer from a
 real provider, through one key, with no wallet and no TAO on my
 side."
@@ -81,7 +81,8 @@ Voiceover: "Restore it, and it earns its way back through the
 same probes. And where the router cannot be real yet, it says
 so: storage has one verified provider today, search failover can
 change the kind of results, and the one simulated stand-in is
-labelled everywhere it appears. It never fabricates an answer."
+labelled everywhere it appears and only answers when no real
+provider can. It never fabricates an answer."
 
 2:45 to 3:00, close. Screen: demo page top, scoreboard green.
 
