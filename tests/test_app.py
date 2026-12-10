@@ -12,12 +12,18 @@ from router.providers import Provider, SimulatedChatProvider
 class FakeChatProvider(Provider):
     capability = "chat"
 
-    def __init__(self, pid, behavior="ok", netuid=None):
+    def __init__(self, pid, behavior="ok", netuid=None,
+                 default=None):
         self.id = pid
         self.name = f"Fake {pid}"
         self.netuid = netuid
         self.behavior = behavior
         self.calls = 0
+        self.default = default
+        self.last_payload = None
+
+    def default_model(self):
+        return self.default
 
     async def probe(self, client, paid=False):
         from router.providers import ProbeOutcome
@@ -25,6 +31,7 @@ class FakeChatProvider(Provider):
 
     async def chat(self, client, payload):
         self.calls += 1
+        self.last_payload = payload
         if self.behavior == "server_error":
             raise ProviderError("server", "fake provider exploded",
                                 status=500)
@@ -125,6 +132,23 @@ def test_failover_to_next_provider_names_who_served():
     assert resp.json()["choices"][0]["message"]["content"] == \
         "answer from goodchat"
     assert bad.calls == 1 and good.calls == 1
+
+
+def test_no_model_named_uses_provider_default_not_stand_in():
+    # Regression from the live demo on 2026-12-10: a chat call
+    # with no model named failed at the real provider, which
+    # needs a model on every call, and landed on the stand-in.
+    real = FakeChatProvider("realchat", behavior="ok",
+                            default="real-default-model")
+    client, _app = make_client([real, SimulatedChatProvider()])
+    body = {"messages": [{"role": "user", "content": "hello"}]}
+    resp = client.post("/v1/chat/completions", json=body)
+    assert resp.status_code == 200
+    assert resp.headers["x-served-by"] == "realchat"
+    assert resp.headers["x-model-default"] == "real-default-model"
+    assert "x-simulated" not in resp.headers
+    assert real.last_payload["model"] == "real-default-model"
+    assert resp.json()["model"] == "real-default-model"
 
 
 def test_client_error_does_not_fail_over():

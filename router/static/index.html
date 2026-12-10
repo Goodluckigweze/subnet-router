@@ -98,9 +98,9 @@
   <form id="chat-form">
     <label for="model-input">Model</label>
     <input type="text" id="model-input" list="model-list" autocomplete="off"
-           placeholder="Model name, from the live Chutes catalog">
+           placeholder="Leave blank and the router picks a model">
     <datalist id="model-list"></datalist>
-    <p class="small" id="model-hint">Model names come from the live Chutes catalog, read by the router probe. Pick one from the list, or type a name.</p>
+    <p class="small" id="model-hint">Leave the model blank and the router picks one from the provider that serves you. Or pick a name from the live Chutes catalog.</p>
     <label for="chat-input">Your message</label>
     <textarea id="chat-input" required>What is Bittensor, in one sentence?</textarea>
     <button type="submit" class="primary">Send</button>
@@ -326,11 +326,11 @@
         if (!data.models || data.models.length === 0) {
           hint.textContent = "No catalog loaded yet. The router reads the "
             + "Chutes model list on its probe; until the first probe lands, "
-            + "type a model name to try anyway.";
+            + "leave the model blank and the router picks one, or type a name to try anyway.";
         } else {
           hint.textContent = "Model names from the live Chutes catalog ("
-            + data.models.length + " models on the last probe). Pick one, "
-            + "or type a name.";
+            + data.models.length + " models on the last probe). Leave it "
+            + "blank and the router picks, or pick one yourself.";
         }
       })
       .catch(function () { /* the model field still works by typing */ });

@@ -320,8 +320,19 @@ def create_app(settings=None, providers=None, chain_cache=None,
         tried = []
         for runtime in registry.eligible("chat", chain_cache):
             provider = runtime.provider
+            # A caller who names no model still gets a real
+            # provider: each provider supplies its own default
+            # for its attempt, so a failover never inherits the
+            # previous provider's model name.
+            attempt_payload = dict(payload)
+            default_model = None
+            if not requested_model:
+                default_model = provider.default_model()
+                if default_model:
+                    attempt_payload["model"] = default_model
             try:
-                result, latency = await provider.chat(client, payload)
+                result, latency = await provider.chat(
+                    client, attempt_payload)
             except ProviderError as exc:
                 registry.record_call(runtime, False, None)
                 tried.append(tried_entry(runtime, exc))
@@ -329,7 +340,8 @@ def create_app(settings=None, providers=None, chain_cache=None,
                         and isinstance(provider, ChutesProvider)):
                     fallback = provider.fallback_model(requested_model)
                     if fallback:
-                        retry_payload = dict(payload, model=fallback)
+                        retry_payload = dict(attempt_payload,
+                                             model=fallback)
                         try:
                             result, latency = await provider.chat(
                                 client, retry_payload)
@@ -354,8 +366,10 @@ def create_app(settings=None, providers=None, chain_cache=None,
                         status_code=exc.status or 400)
                 continue
             registry.record_call(runtime, True, latency)
-            return JSONResponse(result,
-                                headers=served_headers(provider))
+            headers = served_headers(provider)
+            if default_model:
+                headers["X-Model-Default"] = default_model
+            return JSONResponse(result, headers=headers)
         return unavailable("chat", tried + skipped_entries("chat"))
 
     @app.post("/v1/search")

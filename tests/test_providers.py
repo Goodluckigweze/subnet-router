@@ -99,6 +99,22 @@ def test_fortytwo_probe_sends_key_and_reads_catalog():
     assert "qwen/qwen3.8-27b" in provider.catalog
 
 
+def test_fortytwo_default_model_never_picks_free_variant():
+    provider = FortytwoProvider(Settings())
+    # Before any probe reads the catalog, the verified model
+    # stands as the default.
+    assert provider.default_model() == "qwen/qwen3.8-27b"
+    provider.catalog = ["deepseek/deepseek-v4.1-flash-1017:free",
+                        "deepseek/deepseek-v4.1-flash-1017"]
+    # The free variant carries mandatory data collection, so a
+    # silent default never lands on it.
+    assert provider.default_model() == \
+        "deepseek/deepseek-v4.1-flash-1017"
+    provider.catalog = ["deepseek/deepseek-v4.1-flash-1017:free",
+                        "qwen/qwen3.8-27b"]
+    assert provider.default_model() == "qwen/qwen3.8-27b"
+
+
 def test_fortytwo_probe_reports_rejected_key():
     def handler(request):
         return httpx.Response(401, json={"error": {

@@ -72,6 +72,15 @@ class Provider:
     def configured(self):
         return True
 
+    def default_model(self):
+        """Model to use when the caller names none, or None.
+
+        Real chat providers need a model name on every call, so a
+        caller who leaves it blank must still reach a real
+        provider instead of failing over to the stand-in.
+        """
+        return None
+
     async def probe(self, client, paid=False):
         raise NotImplementedError
 
@@ -134,6 +143,9 @@ class ChutesProvider(Provider):
             if model_id != requested:
                 return model_id
         return None
+
+    def default_model(self):
+        return self.catalog[0] if self.catalog else None
 
     async def chat(self, client, payload):
         """Run one chat completion. Returns (response_json,
@@ -249,6 +261,24 @@ class FortytwoProvider(Provider):
                                 "models call returned invalid JSON")
         return ProbeOutcome(True, latency, "models",
                             f"catalog alive, {len(self.catalog)} models")
+
+    # Verified live on the Fortytwo catalog and through a real
+    # chat call on 2026-12-10. Used only when the caller names
+    # no model, and only while the catalog still lists it once a
+    # probe has read the catalog.
+    PREFERRED_DEFAULT_MODEL = "qwen/qwen3.8-27b"
+
+    def default_model(self):
+        if not self.catalog:
+            return self.PREFERRED_DEFAULT_MODEL
+        if self.PREFERRED_DEFAULT_MODEL in self.catalog:
+            return self.PREFERRED_DEFAULT_MODEL
+        for model_id in self.catalog:
+            # The free variants carry mandatory data collection,
+            # so they are never picked silently as a default.
+            if not model_id.endswith(":free"):
+                return model_id
+        return self.catalog[0]
 
     async def chat(self, client, payload):
         """Run one chat completion. Returns (response_json,

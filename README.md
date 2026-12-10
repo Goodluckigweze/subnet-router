@@ -218,15 +218,14 @@ so instead of pretending the button works.
   with 5 dollars of starter credits, and its key creation page
   also asks for credit card details before the key dashboard
   opens, so the free start is not card free.
-- Phase 1 is still to come: the Chutes, Desearch, Hippius and
-  Data Universe accounts have not been created yet, no keys have
-  been minted and nothing has been topped up, and the Fortytwo
-  key has not been delivered to the router yet. Until then, on a
-  fresh install the real providers show as not_configured, chat
-  is served by the labelled stand-in, and search and storage
-  answer an honest 503. The probes, scoring, breaker, cache and
-  chain signal all run for real in the meantime, and the Chutes
-  probe needs no key.
+- Provider keys arrive one at a time. The Fortytwo key is
+  delivered and proven live: a real qwen/qwen3.8-27b answer came
+  through the public demo link on 10 December 2026. Any provider
+  without a key in a given deployment shows as not_configured,
+  is never probed or routed to, and its class answers through
+  the next real provider or an honest 503. The probes, scoring,
+  breaker, cache and chain signal all run for real regardless,
+  and the Chutes probe needs no key.
 - Desearch accepts result counts of 10, 15 or 20 only (from its own
   published API spec), so the router maps a caller's count to the
   nearest allowed value at or above it.
@@ -246,9 +245,10 @@ so instead of pretending the button works.
     ./venv/bin/pip install -r requirements-dev.txt
     ./venv/bin/python -m pytest tests/ -q
 
-58 tests cover the scoring function, the circuit breaker, failover
-(including the within Chutes model fallback and failover between
-the two search providers), the Fortytwo adapter and its probe
+60 tests cover the scoring function, the circuit breaker, failover
+(including the within Chutes model fallback, the blank model
+default route and failover between the two search providers), the
+Fortytwo adapter and its probe
 gating without a key, the Data Universe adapter (X and Reddit
 normalisation, its minimal paid probe, and partial failure when
 one platform is down), the search cache and stale opt in, the 503
