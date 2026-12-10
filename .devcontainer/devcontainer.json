@@ -1,0 +1,1 @@
+{"forwardPorts":[8090],"name":"subnet-router","portsAttributes":{"8090":{"label":"Subnet Router demo","onAutoForward":"notify"}},"postStartCommand":"bash /workspaces/subnet-router/.devcontainer/start-router.sh"}
