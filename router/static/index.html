@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subnet Router demo</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         max-width: 960px; margin: 0 auto; padding: 16px;
+         color: #1c1c1c; background: #fafafa; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin-bottom: 4px; }
+  h2 { font-size: 1.15rem; margin-top: 0; }
+  .sub { color: #555; margin-top: 0; }
+  section { background: #fff; border: 1px solid #ddd; border-radius: 8px;
+            padding: 16px; margin: 16px 0; }
+  #scoreboard { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+                gap: 12px; }
+  .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px;
+          background: #fff; }
+  .card h3 { margin: 0 0 4px 0; font-size: 1rem; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px;
+          font-size: 0.8rem; font-weight: 600; }
+  .pill.healthy { background: #d9f2dd; color: #14532d; }
+  .pill.degraded { background: #fef3c7; color: #713f12; }
+  .pill.down, .pill.killed { background: #fee2e2; color: #7f1d1d; }
+  .pill.not_configured { background: #e5e7eb; color: #374151; }
+  .pill.unknown { background: #e5e7eb; color: #374151; }
+  .badge { display: inline-block; font-size: 0.8rem; background: #eef2ff;
+           color: #3730a3; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+  .badge.standin { background: #fef9c3; color: #713f12; }
+  .badge.nonsubnet { background: #f3e8ff; color: #581c87; }
+  .meta { font-size: 0.85rem; color: #444; margin: 4px 0; }
+  .note { font-size: 0.85rem; color: #555; }
+  label { display: block; font-weight: 600; margin: 10px 0 4px 0; }
+  input[type="text"], input[type="password"], textarea, select {
+    width: 100%; box-sizing: border-box; padding: 8px; font-size: 1rem;
+    border: 1px solid #bbb; border-radius: 6px; }
+  textarea { min-height: 70px; resize: vertical; }
+  button { padding: 9px 16px; font-size: 1rem; border-radius: 6px;
+           border: 1px solid #888; background: #fff; cursor: pointer;
+           margin-top: 10px; }
+  button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+  button.danger { background: #b91c1c; color: #fff; border-color: #b91c1c; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .answer { white-space: pre-wrap; background: #f6f6f6; border-radius: 6px;
+            padding: 12px; margin-top: 10px; }
+  .answer.simulated { background: #fef9c3; }
+  .warn { background: #fef9c3; border: 1px solid #eab308; border-radius: 6px;
+          padding: 10px; margin-top: 10px; font-size: 0.9rem; }
+  .error { background: #fee2e2; border: 1px solid #ef4444; border-radius: 6px;
+           padding: 10px; margin-top: 10px; font-size: 0.9rem; }
+  .ok { background: #d9f2dd; border: 1px solid #22c55e; border-radius: 6px;
+        padding: 10px; margin-top: 10px; font-size: 0.9rem; }
+  .result { margin-top: 10px; }
+  .result a { color: #1d4ed8; word-break: break-all; }
+  .result li { margin-bottom: 8px; }
+  #file-drop { border: 2px dashed #999; border-radius: 8px; padding: 24px;
+              text-align: center; color: #555; cursor: pointer; margin-top: 10px; }
+  #file-drop.over { border-color: #1d4ed8; background: #eff6ff; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 200px; }
+  .small { font-size: 0.85rem; color: #555; }
+  footer { font-size: 0.85rem; color: #666; margin: 24px 0; }
+</style>
+</head>
+<body>
+<h1>Subnet Router</h1>
+<p class="sub">One endpoint, one key, one steady service in front of live Bittensor subnet services. This page talks to the router running on this machine.</p>
+
+<section aria-label="Scoreboard">
+  <h2>Scoreboard</h2>
+  <p class="small">Live state, score and latency for every provider, refreshed every 5 seconds from <code>GET /v1/status</code>. The scoreboard reads from memory, so it stays up even when every provider behind it is down.</p>
+  <div id="scoreboard"><p>Loading the scoreboard…</p></div>
+  <div id="routing-line" class="meta"></div>
+  <div id="status-notes"></div>
+</section>
+
+<section aria-label="Keys">
+  <h2>Keys for this demo</h2>
+  <div class="row">
+    <div>
+      <label for="router-key">Router key</label>
+      <input type="password" id="router-key" autocomplete="off"
+             placeholder="Only needed if this router has ROUTER_API_KEY set">
+    </div>
+    <div>
+      <label for="admin-key">Admin key (for the kill switch)</label>
+      <input type="password" id="admin-key" autocomplete="off"
+             placeholder="ROUTER_ADMIN_KEY value, if one is set">
+    </div>
+  </div>
+  <p class="small">Keys stay in this page only. They are sent with the demo calls and never stored anywhere.</p>
+</section>
+
+<section aria-label="Chat">
+  <h2>Chat <span class="badge" id="chat-routing"></span></h2>
+  <div id="chat-unavailable" class="warn" hidden></div>
+  <form id="chat-form">
+    <label for="model-input">Model</label>
+    <input type="text" id="model-input" list="model-list" autocomplete="off"
+           placeholder="Model name, from the live Chutes catalog">
+    <datalist id="model-list"></datalist>
+    <p class="small" id="model-hint">Model names come from the live Chutes catalog, read by the router probe. Pick one from the list, or type a name.</p>
+    <label for="chat-input">Your message</label>
+    <textarea id="chat-input" required>What is Bittensor, in one sentence?</textarea>
+    <button type="submit" class="primary">Send</button>
+  </form>
+  <div id="chat-result"></div>
+</section>
+
+<section aria-label="Search">
+  <h2>Search <span class="badge" id="search-routing"></span></h2>
+  <div id="search-unavailable" class="warn" hidden></div>
+  <form id="search-form">
+    <label for="search-input">Query</label>
+    <input type="text" id="search-input" required value="Bittensor subnets">
+    <div class="row">
+      <div>
+        <label for="search-count">Results</label>
+        <select id="search-count">
+          <option value="10" selected>10</option>
+          <option value="15">15</option>
+          <option value="20">20</option>
+        </select>
+      </div>
+      <div>
+        <label for="search-summary">Summary</label>
+        <select id="search-summary">
+          <option value="false" selected>No summary</option>
+          <option value="true">With summary</option>
+        </select>
+      </div>
+    </div>
+    <button type="submit" class="primary">Search</button>
+  </form>
+  <div id="search-result"></div>
+</section>
+
+<section aria-label="File storage">
+  <h2>Store a file <span class="badge" id="file-routing"></span></h2>
+  <div id="file-unavailable" class="warn" hidden></div>
+  <div id="file-drop" tabindex="0" role="button" aria-label="Drop a file or click to choose one">
+    Drop a file here, or click to choose one
+    <input type="file" id="file-input" hidden>
+  </div>
+  <div id="file-result"></div>
+</section>
+
+<section aria-label="Kill switch">
+  <h2>Break Subnet 64</h2>
+  <p>This is the whole product in ten seconds. Breaking Subnet 64 takes Chutes out of rotation. The next chat request visibly fails over to the next provider, and the scoreboard shows the subnet out of rotation. Restore brings it back after a passing probe.</p>
+  <button id="break-subnet-64" class="danger">Break Subnet 64</button>
+  <button id="restore-subnet-64">Restore Subnet 64</button>
+  <div id="kill-result"></div>
+  <p class="small">The kill switch needs the admin key from ROUTER_ADMIN_KEY, entered above. If this router was started without one, the buttons answer 503 and stay disabled here.</p>
+</section>
+
+<section id="why-panel" aria-label="Why this exists">
+  <h2>Why this exists</h2>
+  <p>Two subnet services failed the feasibility check for this router, and both are the reason it exists:</p>
+  <ul>
+    <li><strong>Subnet 4, Targon.</strong> A well known inference API at api.targon.com. Checked live on 2026-12-09, its model list and chat endpoints both answer <strong>410 Gone</strong>. The company pivoted to GPU cloud and the per request inference API is gone.</li>
+    <li><strong>Subnet 34, BitMind.</strong> Its public detection API is still live, but BitMind's own documentation announces it retires on <strong>1 January 2027</strong>, with new developer keys and paid plans already closed.</li>
+  </ul>
+  <p>A builder who wired either one in directly is now migrating under pressure. The router exists so one subnet failing never takes the app down with it.</p>
+  <p class="small">Honest labels on this page: Fortytwo is not a Bittensor subnet. It is an OpenAI compatible inference API funded from the operator's existing platform credits. The simulated chat provider is a local stand-in, not a real service, and it only answers when no real chat provider is available. Providers with no key configured are shown as not configured and are never presented as live.</p>
+</section>
+
+<footer>
+  Subnet Router demo. Source and honest limitations in the project README. The JSON service description moved to <code>GET /v1</code>.
+</footer>
+<script>
+(function () {
+  "use strict";
+
+  var routerKeyInput = document.getElementById("router-key");
+  var adminKeyInput = document.getElementById("admin-key");
+
+  function authHeaders() {
+    var headers = {};
+    var key = routerKeyInput.value.trim();
+    if (key) { headers["Authorization"] = "Bearer " + key; }
+    return headers;
+  }
+
+  function adminHeaders() {
+    var headers = {};
+    var key = adminKeyInput.value.trim();
+    if (key) { headers["X-Admin-Key"] = key; }
+    return headers;
+  }
+
+  function esc(text) {
+    return String(text == null ? "" : text)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function stateLabel(state) {
+    if (state === "not_configured") { return "not configured"; }
+    return state;
+  }
+
+  function subnetBadge(provider) {
+    if (provider.simulated) {
+      return '<span class="badge standin">Local stand-in, not a subnet</span>';
+    }
+    if (provider.subnet != null) {
+      return '<span class="badge">Subnet ' + provider.subnet + '</span>';
+    }
+    if (provider.id === "fortytwo") {
+      return '<span class="badge nonsubnet">Not a Bittensor subnet</span>';
+    }
+    return "";
+  }
+
+  function providerCard(provider) {
+    var latency = provider.avg_latency_seconds;
+    var latencyText = latency == null ? "not measured yet"
+      : latency.toFixed(3) + " s average";
+    var success = provider.success_rate;
+    var successText = success == null ? "no calls yet"
+      : Math.round(success * 100) + "% of " + provider.calls_in_window
+        + " recent calls";
+    var coverage = provider.coverage
+      ? '<p class="meta">Covers: ' + esc(provider.coverage) + '</p>' : "";
+    var killed = provider.killed
+      ? '<p class="meta"><strong>Out of rotation.</strong> Killed by the admin kill switch.</p>' : "";
+    var scoreText = provider.score == null ? "no score yet"
+      : provider.score + " / 100";
+    return '<div class="card"><h3>' + esc(provider.name)
+      + subnetBadge(provider) + '</h3>'
+      + '<p><span class="pill ' + esc(provider.state) + '">'
+      + esc(stateLabel(provider.state)) + '</span></p>'
+      + '<p class="meta">Score: <strong>' + esc(scoreText) + '</strong></p>'
+      + '<p class="meta">Latency: ' + esc(latencyText) + '</p>'
+      + '<p class="meta">Success: ' + esc(successText) + '</p>'
+      + coverage + killed + '</div>';
+  }
+
+  function routingBadgeText(providerId) {
+    if (!providerId) { return "no provider available"; }
+    return "routing to " + providerId;
+  }
+
+  var lastStatus = null;
+
+  function refreshStatus() {
+    return fetch("/v1/status")
+      .then(function (resp) { return resp.json(); })
+      .then(function (data) {
+        lastStatus = data;
+        var board = document.getElementById("scoreboard");
+        board.innerHTML = data.providers.map(providerCard).join("");
+        var routing = data.routing || {};
+        var line = "Routing now: chat to "
+          + (routing.chat || "nobody")
+          + ", search to " + (routing.search || "nobody")
+          + ", storage to " + (routing.storage || "nobody") + ".";
+        document.getElementById("routing-line").textContent = line;
+        document.getElementById("chat-routing").textContent =
+          routingBadgeText(routing.chat);
+        document.getElementById("search-routing").textContent =
+          routingBadgeText(routing.search);
+        document.getElementById("file-routing").textContent =
+          routingBadgeText(routing.storage);
+        var notes = document.getElementById("status-notes");
+        notes.innerHTML = (data.notes || []).map(function (note) {
+          return '<p class="note">' + esc(note) + '</p>';
+        }).join("");
+        updateAvailability(data);
+      })
+      .catch(function (err) {
+        document.getElementById("scoreboard").innerHTML =
+          '<p class="error">The scoreboard could not be loaded: '
+          + esc(err.message) + '</p>';
+      });
+  }
+
+  function updateAvailability(data) {
+    var providers = {};
+    data.providers.forEach(function (p) { providers[p.id] = p; });
+    var chatBox = document.getElementById("chat-unavailable");
+    if (!data.routing || !data.routing.chat) {
+      chatBox.hidden = false;
+      chatBox.textContent = "Chat is not available on this router right now: "
+        + "no real chat provider is configured, so only the labelled "
+        + "stand-in can answer, or nothing can.";
+    } else if (data.routing.chat === "simulated-chat") {
+      chatBox.hidden = false;
+      chatBox.textContent = "No real chat provider has a key configured on "
+        + "this router yet, so chat is answered by the labelled simulated "
+        + "stand-in, not by a subnet.";
+    } else {
+      chatBox.hidden = true;
+    }
+    var searchBox = document.getElementById("search-unavailable");
+    if (!data.routing || !data.routing.search) {
+      searchBox.hidden = false;
+      searchBox.textContent = "Search is not available on this router yet: "
+        + "no search provider has a key configured. Add a Desearch or "
+        + "Data Universe key and search will light up here.";
+    } else {
+      searchBox.hidden = true;
+    }
+    var fileBox = document.getElementById("file-unavailable");
+    if (!data.routing || !data.routing.storage) {
+      fileBox.hidden = false;
+      fileBox.textContent = "Storage is not available on this router yet: "
+        + "Hippius has no credentials configured. Add the Hippius keys "
+        + "and a bucket and the file drop will light up here.";
+    } else {
+      fileBox.hidden = true;
+    }
+  }
+
+  function loadModels() {
+    return fetch("/v1/chat/models")
+      .then(function (resp) { return resp.json(); })
+      .then(function (data) {
+        var list = document.getElementById("model-list");
+        list.innerHTML = (data.models || []).map(function (model) {
+          return '<option value="' + esc(model) + '">';
+        }).join("");
+        var hint = document.getElementById("model-hint");
+        if (!data.models || data.models.length === 0) {
+          hint.textContent = "No catalog loaded yet. The router reads the "
+            + "Chutes model list on its probe; until the first probe lands, "
+            + "type a model name to try anyway.";
+        } else {
+          hint.textContent = "Model names from the live Chutes catalog ("
+            + data.models.length + " models on the last probe). Pick one, "
+            + "or type a name.";
+        }
+      })
+      .catch(function () { /* the model field still works by typing */ });
+  }
+
+  // Chat
+  document.getElementById("chat-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var resultBox = document.getElementById("chat-result");
+    var model = document.getElementById("model-input").value.trim();
+    var message = document.getElementById("chat-input").value;
+    var body = { messages: [{ role: "user", content: message }] };
+    if (model) { body.model = model; }
+    resultBox.innerHTML = "<p>Sending…</p>";
+    var started = performance.now();
+    fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" },
+                             authHeaders()),
+      body: JSON.stringify(body)
+    })
+      .then(function (resp) {
+        var latencyMs = Math.round(performance.now() - started);
+        return resp.json().then(function (data) {
+          return { status: resp.status, headers: resp.headers,
+                   data: data, latencyMs: latencyMs };
+        });
+      })
+      .then(function (out) {
+        if (out.status !== 200) {
+          var tried = "";
+          if (out.data.error && out.data.error.providers_tried) {
+            tried = "<p>Providers tried: "
+              + esc(out.data.error.providers_tried.map(function (t) {
+                  return t.provider + " (" + t.state + ")";
+                }).join(", ")) + "</p>";
+          }
+          resultBox.innerHTML = '<div class="error"><strong>Chat failed '
+            + "with HTTP " + out.status + ".</strong><p>"
+            + esc((out.data.error && out.data.error.message)
+                  || "Unknown error") + "</p>" + tried + "</div>";
+          return;
+        }
+        var servedBy = out.headers.get("X-Served-By") || "unknown";
+        var subnet = out.headers.get("X-Served-Subnet");
+        var simulated = out.headers.get("X-Simulated") === "true"
+          || out.data.simulated === true;
+        var fallback = out.headers.get("X-Model-Fallback");
+        var choice = (out.data.choices && out.data.choices[0]
+                      && out.data.choices[0].message) || {};
+        var text = choice.content || "(no answer text)";
+        var badge = "Served by " + servedBy
+          + (subnet ? " (Subnet " + subnet + ")" : " (not a subnet)")
+          + " in " + out.latencyMs + " ms";
+        var html = '<div class="answer' + (simulated ? " simulated" : "")
+          + '"><p class="meta"><strong>' + esc(badge) + "</strong></p>"
+          + "<p>" + esc(text) + "</p></div>";
+        if (simulated) {
+          html += '<div class="warn"><strong>Simulated stand-in answer.</strong> '
+            + "This came from the router's local stand-in provider, not "
+            + "from a real subnet. It only answers when no real chat "
+            + "provider is available.</div>";
+        }
+        if (fallback) {
+          html += '<p class="note">Model fallback: ' + esc(fallback) + "</p>";
+        }
+        resultBox.innerHTML = html;
+        refreshStatus();
+      })
+      .catch(function (err) {
+        resultBox.innerHTML = '<div class="error">Chat request failed: '
+          + esc(err.message) + "</div>";
+      });
+  });
+
+  // Search
+  document.getElementById("search-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var resultBox = document.getElementById("search-result");
+    var query = document.getElementById("search-input").value;
+    var count = parseInt(document.getElementById("search-count").value, 10);
+    var summary = document.getElementById("search-summary").value === "true";
+    resultBox.innerHTML = "<p>Searching…</p>";
+    var started = performance.now();
+    fetch("/v1/search", {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" },
+                             authHeaders()),
+      body: JSON.stringify({ query: query, count: count, summary: summary })
+    })
+      .then(function (resp) {
+        var latencyMs = Math.round(performance.now() - started);
+        return resp.json().then(function (data) {
+          return { status: resp.status, headers: resp.headers,
+                   data: data, latencyMs: latencyMs };
+        });
+      })
+      .then(function (out) {
+        if (out.status !== 200) {
+          var tried = "";
+          if (out.data.error && out.data.error.providers_tried) {
+            tried = "<p>Providers tried: "
+              + esc(out.data.error.providers_tried.map(function (t) {
+                  return t.provider + " (" + t.state + ")";
+                }).join(", ")) + "</p>";
+          }
+          resultBox.innerHTML = '<div class="error"><strong>Search failed '
+            + "with HTTP " + out.status + ".</strong><p>"
+            + esc((out.data.error && out.data.error.message)
+                  || "Unknown error") + "</p>" + tried + "</div>";
+          return;
+        }
+        var servedBy = out.headers.get("X-Served-By") || out.data.provider
+          || "unknown";
+        var subnet = out.headers.get("X-Served-Subnet")
+          || out.data.subnet;
+        var cache = out.headers.get("X-Cache");
+        var stale = out.headers.get("X-Stale") === "true";
+        var cost = out.data.cost_usd;
+        var costText = (cost == null)
+          ? "This provider reports no per call cost."
+          : "Cost reported by the provider: $" + cost + " for this request.";
+        var badge = "Served by " + servedBy
+          + (subnet ? " (Subnet " + subnet + ")" : " (not a subnet)")
+          + " in " + out.latencyMs + " ms";
+        if (cache) { badge += ", cache " + cache; }
+        if (stale) { badge += ", stale result"; }
+        var html = '<div class="result"><p class="meta"><strong>'
+          + esc(badge) + "</strong></p><p class='meta'>" + esc(costText)
+          + "</p>";
+        if (out.data.summary) {
+          html += "<p>" + esc(out.data.summary) + "</p>";
+        }
+        var results = out.data.results || [];
+        if (results.length === 0) {
+          html += "<p>No results.</p>";
+        } else {
+          html += "<ol>" + results.map(function (r) {
+            var title = r.title || r.url || "(no title)";
+            var highlights = (r.highlights || []).join(" ");
+            var source = r.source ? " [" + r.source + "]" : "";
+            return "<li><a href='" + esc(r.url || "#") + "' target='_blank' "
+              + "rel='noopener'>" + esc(title) + "</a>" + esc(source)
+              + (r.published_date ? "<br><span class='small'>"
+                + esc(r.published_date) + "</span>" : "")
+              + (highlights ? "<br>" + esc(highlights) : "") + "</li>";
+          }).join("") + "</ol>";
+        }
+        html += "</div>";
+        resultBox.innerHTML = html;
+        refreshStatus();
+      })
+      .catch(function (err) {
+        resultBox.innerHTML = '<div class="error">Search request failed: '
+          + esc(err.message) + "</div>";
+      });
+  });
+
+  // Files
+  function uploadFile(file) {
+    var resultBox = document.getElementById("file-result");
+    if (!file) { return; }
+    resultBox.innerHTML = "<p>Uploading " + esc(file.name) + "…</p>";
+    var reader = new FileReader();
+    reader.onload = function () {
+      var bytes = new Uint8Array(reader.result);
+      fetch("/v1/files/" + encodeURIComponent(file.name), {
+        method: "PUT",
+        headers: Object.assign(
+          { "Content-Type": file.type || "application/octet-stream" },
+          authHeaders()),
+        body: bytes
+      })
+        .then(function (resp) {
+          return resp.json().then(function (data) {
+            return { status: resp.status, data: data };
+          });
+        })
+        .then(function (out) {
+          if (out.status !== 200) {
+            resultBox.innerHTML = '<div class="error"><strong>Upload failed '
+              + "with HTTP " + out.status + ".</strong><p>"
+              + esc((out.data.error && out.data.error.message)
+                    || "Unknown error") + "</p></div>";
+            return;
+          }
+          var proof = '<div class="ok"><strong>Stored.</strong>'
+            + "<p>Bucket: " + esc(out.data.bucket || "(not reported)")
+            + "<br>Key: " + esc(out.data.name)
+            + "<br>Size: " + esc(out.data.size) + " bytes"
+            + "<br>Provider: " + esc(out.data.provider)
+            + (out.data.subnet ? " (Subnet " + out.data.subnet + ")" : "")
+            + "</p><p>Fetching it back to check the bytes…</p></div>";
+          resultBox.innerHTML = proof;
+          return fetch("/v1/files/" + encodeURIComponent(file.name), {
+            headers: authHeaders()
+          })
+            .then(function (resp) {
+              if (resp.status !== 200) {
+                throw new Error("fetch back answered HTTP " + resp.status);
+              }
+              return resp.arrayBuffer();
+            })
+            .then(function (buf) {
+              var back = new Uint8Array(buf);
+              var same = back.length === bytes.length
+                && back.every(function (b, i) { return b === bytes[i]; });
+              if (same) {
+                resultBox.innerHTML = proof
+                  + '<div class="ok"><strong>Fetch back check passed.</strong> '
+                  + "The same " + back.length
+                  + " bytes came back from storage.</div>";
+              } else {
+                resultBox.innerHTML = proof
+                  + '<div class="error"><strong>Fetch back check failed.</strong> '
+                  + "The bytes that came back do not match the upload.</div>";
+              }
+              refreshStatus();
+            });
+        })
+        .catch(function (err) {
+          resultBox.innerHTML = '<div class="error">File upload failed: '
+            + esc(err.message) + "</div>";
+        });
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  var drop = document.getElementById("file-drop");
+  var fileInput = document.getElementById("file-input");
+  drop.addEventListener("click", function () { fileInput.click(); });
+  drop.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" || ev.key === " ") { fileInput.click(); }
+  });
+  fileInput.addEventListener("change", function () {
+    if (fileInput.files.length) { uploadFile(fileInput.files[0]); }
+  });
+  ["dragenter", "dragover"].forEach(function (name) {
+    drop.addEventListener(name, function (ev) {
+      ev.preventDefault();
+      drop.classList.add("over");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (name) {
+    drop.addEventListener(name, function (ev) {
+      ev.preventDefault();
+      drop.classList.remove("over");
+    });
+  });
+  drop.addEventListener("drop", function (ev) {
+    if (ev.dataTransfer.files.length) {
+      uploadFile(ev.dataTransfer.files[0]);
+    }
+  });
+
+  // Kill switch
+  function killAction(url, body, label) {
+    var resultBox = document.getElementById("kill-result");
+    resultBox.innerHTML = "<p>" + esc(label) + "…</p>";
+    fetch(url, {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" },
+                             adminHeaders()),
+      body: JSON.stringify(body || {})
+    })
+      .then(function (resp) {
+        return resp.json().then(function (data) {
+          return { status: resp.status, data: data };
+        });
+      })
+      .then(function (out) {
+        if (out.status !== 200) {
+          var message = (out.data.error && out.data.error.message)
+            || "Unknown error";
+          if (out.data.error && out.data.error.code === "admin_disabled") {
+            resultBox.innerHTML = '<div class="warn"><strong>Kill switch '
+              + "is disabled.</strong> " + esc(message) + "</div>";
+          } else {
+            resultBox.innerHTML = '<div class="error"><strong>Kill switch '
+              + "call failed with HTTP " + out.status + ".</strong><p>"
+              + esc(message) + "</p></div>";
+          }
+          return;
+        }
+        resultBox.innerHTML = '<div class="ok">'
+          + esc(out.data.detail
+                || ("Provider " + out.data.provider + ", killed: "
+                    + out.data.killed)) + "</div>";
+        refreshStatus();
+      })
+      .catch(function (err) {
+        resultBox.innerHTML = '<div class="error">Kill switch call failed: '
+          + esc(err.message) + "</div>";
+      });
+  }
+
+  document.getElementById("break-subnet-64").addEventListener("click",
+    function () {
+      killAction("/v1/admin/break-subnet-64", { killed: true },
+                 "Breaking Subnet 64");
+    });
+  document.getElementById("restore-subnet-64").addEventListener("click",
+    function () {
+      killAction("/v1/admin/providers/chutes/restore", {},
+                 "Restoring Subnet 64");
+    });
+
+  refreshStatus();
+  loadModels();
+  setInterval(refreshStatus, 5000);
+})();
+</script>
+</body>
+</html>

@@ -25,6 +25,15 @@ Hackathon. The full design and feasibility record is in DESIGN.md.
 
 ## Routes
 
+- GET /: the demo page. Chat box, search box, file drop, live
+  scoreboard strip, the red break Subnet 64 button, and the why
+  this exists panel, all wired to the routes below.
+- GET /v1: the JSON service description (service name, status
+  endpoint, demo page address and route list).
+- GET /v1/chat/models: model names from the live Chutes catalog
+  as read by the last probe, so the demo page offers real model
+  names instead of hard coding one. Empty until the first probe
+  lands.
 - POST /v1/chat/completions: OpenAI compatible chat. Routed to
   Chutes (subnet 64) and Fortytwo, which are scored against each
   other on every request. Fortytwo is not a subnet service: it is
@@ -64,7 +73,8 @@ TAO.
     cp .env.example .env   # fill in the keys you have; all optional
     ./run.sh               # serves on port 8090
 
-Then open http://localhost:8090/v1/status for the scoreboard.
+Then open http://localhost:8090/ for the demo page, or
+http://localhost:8090/v1/status for the scoreboard as JSON.
 
 Provider keys come only from environment variables (or the local
 .env file, which is never committed). A provider with no key
@@ -178,7 +188,10 @@ and the scoreboard shows the subnet out of rotation. POST
 /v1/admin/providers/chutes/restore brings it back. The same kill
 and restore endpoints exist for every provider under
 /v1/admin/providers/{id}/. If no admin key is configured, the kill
-switch endpoints answer 503 and stay disabled.
+switch endpoints answer 503 and stay disabled. The demo page at
+GET / has the red break button and a restore button, with a field
+for the admin key; when the router has no admin key the page says
+so instead of pretending the button works.
 
 ## Honest limitations
 
@@ -233,20 +246,26 @@ switch endpoints answer 503 and stay disabled.
     ./venv/bin/pip install -r requirements-dev.txt
     ./venv/bin/python -m pytest tests/ -q
 
-55 tests cover the scoring function, the circuit breaker, failover
+58 tests cover the scoring function, the circuit breaker, failover
 (including the within Chutes model fallback and failover between
 the two search providers), the Fortytwo adapter and its probe
 gating without a key, the Data Universe adapter (X and Reddit
 normalisation, its minimal paid probe, and partial failure when
 one platform is down), the search cache and stale opt in, the 503
-shape, not_configured handling, the kill switch, and the chain
-read against a fake chain, subnet 13 included. Tests use recorded
-or fixture provider responses and never make live paid calls. See
-tests/fixtures/README.md for where each fixture came from.
+shape, not_configured handling, the kill switch, the chain
+read against a fake chain, subnet 13 included, and the demo page
+(GET / serves the page with scoreboard, chat, search, file and
+kill switch elements, GET /v1 keeps the JSON service
+description, and GET /v1/chat/models lists the live catalog).
+Tests use recorded or fixture provider responses and never make
+live paid calls. See tests/fixtures/README.md for where each
+fixture came from.
 
 ## Layout
 
 - router/app.py: the FastAPI service and routes
+- router/static/index.html: the demo page, plain HTML, CSS and
+  JavaScript, no build step
 - router/providers.py: the provider adapters plus the simulated
   stand-in
 - router/core.py: per provider state, routing and the status model

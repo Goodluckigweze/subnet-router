@@ -19,10 +19,11 @@ import asyncio
 import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from .cache import SearchCache
 from .chain import ChainHealthCache
@@ -225,10 +226,19 @@ def create_app(settings=None, providers=None, chain_cache=None,
 
     # Routes ---------------------------------------------------------
 
+    # The demo page lives at GET /. The JSON service description
+    # that used to live there moved to GET /v1, so API callers keep
+    # a stable address for it.
     @app.get("/")
     async def root():
+        page = Path(__file__).resolve().parent / "static" / "index.html"
+        return FileResponse(page, media_type="text/html")
+
+    @app.get("/v1")
+    async def api_root():
         return {"service": "subnet-router",
                 "status_endpoint": "/v1/status",
+                "demo_page": "/",
                 "routes": ["/v1/chat/completions", "/v1/search",
                            "/v1/files/{name}", "/v1/status"]}
 
@@ -269,6 +279,19 @@ def create_app(settings=None, providers=None, chain_cache=None,
                 "their block number.")
         payload["notes"] = notes
         return payload
+
+    @app.get("/v1/chat/models")
+    async def chat_models():
+        """Model names from the live Chutes catalog, as read by the
+        last probe. The demo page offers these as choices so it
+        never has to hard code a model name; the list is empty
+        until the first probe lands."""
+        runtime = registry.runtimes.get("chutes")
+        catalog = []
+        if runtime is not None:
+            catalog = list(getattr(runtime.provider, "catalog", []))
+        return {"provider": "chutes", "subnet": 64, "models": catalog,
+                "source": "live Chutes catalog from the last probe"}
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
@@ -433,6 +456,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
             return unavailable("storage", [tried_entry(runtime, exc)])
         registry.record_call(runtime, True, latency)
         body = {"name": name, "size": len(data),
+                "bucket": settings.hippius_bucket,
                 "provider": "hippius", "subnet": 75}
         return JSONResponse(body,
                             headers=served_headers(runtime.provider))
