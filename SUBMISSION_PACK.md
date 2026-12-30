@@ -102,8 +102,9 @@ recorded fixtures and never make live paid calls.
 
 ## Links
 
-Live demo: https://silver-capybara-gwwg76v94v9c9p95-8090.app.github.dev
-Scoreboard JSON: https://silver-capybara-gwwg76v94v9c9p95-8090.app.github.dev/v1/status
+Live demo: https://subnet-router.vercel.app
+Scoreboard JSON: https://subnet-router.vercel.app/v1/status
+Backup demo: https://silver-capybara-gwwg76v94v9c9p95-8090.app.github.dev
 Repo: https://github.com/Goodluckigweze/subnet-router
 Demo video: attach demo_final.mp4 from this folder, or paste
 the uploaded video link here before submitting.
