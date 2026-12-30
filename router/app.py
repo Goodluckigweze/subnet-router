@@ -561,4 +561,5 @@ def create_app(settings=None, providers=None, chain_cache=None,
     return app
 
 
-app = create_app()
+app = create_app(
+    start_background=os.environ.get("ROUTER_BACKGROUND", "1") != "0")

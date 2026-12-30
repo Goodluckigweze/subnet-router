@@ -69,7 +69,7 @@ TAO.
 ## Quick start
 
     python3 -m venv venv
-    ./venv/bin/pip install -r requirements.txt
+    ./venv/bin/pip install -r requirements-full.txt
     cp .env.example .env   # fill in the keys you have; all optional
     ./run.sh               # serves on port 8090
 
@@ -280,3 +280,14 @@ fixture came from.
 - router/chain.py: the on-chain health read
 - router/config.py: settings from environment variables
 - DESIGN.md: the design and feasibility record this was built from
+
+## Hosted demo
+
+The demo also runs on Vercel as a serverless FastAPI app.
+Background probe and chain loops do not run inside Vercel.
+Provider state is held in memory per instance and resets when
+an instance is replaced. The simulated provider works with no
+provider keys configured. Providers with no key show as not
+configured. The Codespace demo remains a backup with the full
+background loops. Local full runs use requirements-full.txt.
+The web demo uses the lighter requirements.txt.
