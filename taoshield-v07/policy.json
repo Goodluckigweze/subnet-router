@@ -1,0 +1,6 @@
+{
+  "model": "thinkingmachines/Inkling-2-Mini-TEE,Qwen/Qwen3.5-27B-TEE",
+  "candidates": ["dealignai/GLM-5.3-Flash-UNCENSORED-TEE", "google/gemma-4-26B-A4B-it-TEE"],
+  "policy": {"mode": "strict", "max_common_pct": 0},
+  "budget_usd": "0.00118"
+}

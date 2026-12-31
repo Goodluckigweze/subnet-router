@@ -1,0 +1,11 @@
+{
+  "provider": "chutes",
+  "subnet": 64,
+  "models": [
+    "dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+    "thinkingmachines/Inkling-2-Mini-TEE",
+    "Qwen/Qwen3.5-27B-TEE",
+    "google/gemma-4-26B-A4B-it-TEE"
+  ],
+  "source": "Synthetic alternate order for an offline contract test"
+}
