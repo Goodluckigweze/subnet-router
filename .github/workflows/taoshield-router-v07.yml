@@ -25,8 +25,8 @@ jobs:
           mode: trial
           enforcement: warn
           config: taoshield-v07/policy.json
-          router-catalog: taoshield-v07/models.json
-          artifact-name: taoshield-v07-models
+          router-catalog: taoshield-v07/models-fixed.json
+          artifact-name: taoshield-v07-models-fixed
       - name: Show verdict
         if: always()
         env:
