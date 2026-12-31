@@ -206,6 +206,15 @@ Router commit f26781e with a synthetic catalog, mocked responses
 and a historical snapshot. Both TaoShield predictions matched the
 router retry behaviour and the X-Model-Fallback header.
 
+> "In three offline checks, Subnet Router's retry behaviour and
+> X-Model-Fallback header matched the calls I recorded."
+> Zhenyu Zhu, [TaoShield](https://github.com/Shang627/TaoShield)
+>
+> Offline checks against Subnet Router with synthetic catalogs and
+> mocked Chutes responses. Historical snapshot for shared miner
+> figures. Live failover and production adoption are outside the
+> result.
+
 One tested pair had 100 percent shared miner concentration in the
 historical snapshot and was marked blocked. Changing the catalog
 order produced a fallback pair with 0 percent shared identity.
