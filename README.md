@@ -197,6 +197,34 @@ GET / has the red break button and a restore button, with a field
 for the admin key; when the router has no admin key the page says
 so instead of pretending the button works.
 
+## Shared miner compatibility check
+
+Subnet Router was tested with TaoShield, an independent tool that
+checks whether two Chutes models depend on the same visible miner
+identities. The first fallback was tested offline against Subnet
+Router commit f26781e with a synthetic catalog, mocked responses
+and a historical snapshot. Both TaoShield predictions matched the
+router retry behaviour and the X-Model-Fallback header.
+
+One tested pair had 100 percent shared miner concentration in the
+historical snapshot and was marked blocked. Changing the catalog
+order produced a fallback pair with 0 percent shared identity.
+The optional GitHub Action trial repeats that check on a test
+branch. It is non blocking, needs no provider key and does not
+change routing. The trial verdict was blocked at 100 percent
+common share on the historical snapshot, with a GLM model pair
+suggested on the same evidence.
+
+This is compatibility evidence, not production adoption. It does
+not prove live miner overlap today, live failover, physical
+independence or that two models would fail together. Shared miner
+concentration is one signal to weigh beside cost, quality,
+latency and capability.
+
+- TaoShield: https://github.com/Shang627/TaoShield
+- Trial pull request: https://github.com/Goodluckigweze/subnet-router/pull/1
+- Trial workflow run: https://github.com/Goodluckigweze/subnet-router/actions/runs/52926391204
+
 ## Honest limitations
 
 - Chat has two real providers today: Chutes (subnet 64) and
