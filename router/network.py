@@ -50,9 +50,11 @@ def network_status(now=None):
         stale = now - _cache["checked_at"] > 60
         current = dict(_cache)
     if stale:
-        threading.Thread(target=_refresh, daemon=True).start()
+        # Synchronous: serverless instances freeze after the
+        # response, so a background thread may never land.
+        _refresh()
         with _lock:
-            _cache["checked_at"] = now
+            current = dict(_cache)
     if current["height"]:
         return {"state": "live", "height": current["height"],
                 "detail": "finney head readable; routing is "
