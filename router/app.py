@@ -29,6 +29,7 @@ from .cache import SearchCache
 from .chain import ChainHealthCache
 from .config import Settings
 from .core import Registry
+from .network import network_status
 from .errors import ProviderError
 from .providers import (ChutesProvider, DataUniverseProvider,
                         DesearchProvider, FortytwoProvider,
@@ -254,6 +255,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
                    "generated_at": time.time()}
         payload.update(registry.status(chain_cache))
         payload["chain"] = chain_cache.status_payload()
+        payload["network"] = network_status()
         notes = []
         for item in payload["providers"]:
             if item["state"] == "not_configured":

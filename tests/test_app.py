@@ -505,3 +505,12 @@ def test_model_fallback_within_chutes(monkeypatch):
     assert resp.headers["x-served-by"] == "chutes"
     assert resp.headers["x-model-fallback"] == \
         "requested model-a, served model-b"
+
+
+def test_network_status_flag(monkeypatch):
+    from router.network import network_status
+    monkeypatch.setenv("ROUTER_NETWORK_STATUS", "0")
+    assert network_status()["state"] == "disabled"
+    monkeypatch.setenv("ROUTER_NETWORK_STATUS", "1")
+    assert network_status()["state"] in (
+        "live", "unknown", "pending")

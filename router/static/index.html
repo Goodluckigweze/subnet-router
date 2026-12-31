@@ -70,6 +70,7 @@
 <section aria-label="Scoreboard">
   <h2>Scoreboard</h2>
   <p class="small">Live state, score and latency for every provider, refreshed every 5 seconds from <code>GET /v1/status</code>. The scoreboard reads from memory, so it stays up even when every provider behind it is down.</p>
+  <div id="network-banner" class="meta"></div>
   <div id="scoreboard"><p>Loading the scoreboard…</p></div>
   <div id="routing-line" class="meta"></div>
   <div id="status-notes"></div>
@@ -258,6 +259,11 @@
           + ", search to " + (routing.search || "nobody")
           + ", storage to " + (routing.storage || "nobody") + ".";
         document.getElementById("routing-line").textContent = line;
+        var net = data.network || {};
+        document.getElementById("network-banner").textContent =
+          net.state && net.state !== "disabled"
+            ? "Network: " + net.state + (net.height ? " at block " + net.height : "") + ". " + (net.detail || "")
+            : "";
         document.getElementById("chat-routing").textContent =
           routingBadgeText(routing.chat);
         document.getElementById("search-routing").textContent =

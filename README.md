@@ -319,3 +319,12 @@ provider keys configured. Providers with no key show as not
 configured. The Codespace demo remains a backup with the full
 background loops. Local full runs use requirements-full.txt.
 The web demo uses the lighter requirements.txt.
+
+## Network status banner
+
+The status payload and demo page now carry a network signal
+from one cached finney head read. It tells callers whether the
+chain underneath looks live or unreadable, so a chain halt is
+not mistaken for a provider failure. Routing is untouched:
+providers serve or fail on their own probes. Disable the banner
+with ROUTER_NETWORK_STATUS=0.
