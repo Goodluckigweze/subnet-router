@@ -45,6 +45,12 @@ def _env_proxy():
     return None
 
 
+# Vercel Hobby caps request bodies at 4.5 MB. The router enforces
+# the same ceiling itself so oversize uploads get a clean 413 in
+# the router error shape instead of a platform error, on every
+# host, and the demo page states the limit before upload.
+UPLOAD_LIMIT_BYTES = 4_500_000
+
 CHAT_PASSTHROUGH_FIELDS = (
     "model", "messages", "temperature", "max_tokens", "max_completion_tokens",
     "top_p", "frequency_penalty", "presence_penalty", "stop", "seed",
@@ -149,7 +155,11 @@ def create_app(settings=None, providers=None, chain_cache=None,
     registry = Registry(providers,
                         probe_interval_s=settings.probe_interval_s)
     if chain_cache is None:
-        chain_cache = ChainHealthCache()
+        # Serverless mode serves the committed scheduled snapshot;
+        # background mode refreshes it live and replaces it.
+        chain_cache = ChainHealthCache(
+            snapshot_path=Path(__file__).resolve().parent
+            / "chain_snapshot.json")
     search_cache = SearchCache(ttl_s=settings.search_cache_ttl_s)
 
     @asynccontextmanager
@@ -175,6 +185,124 @@ def create_app(settings=None, providers=None, chain_cache=None,
     # no_proxy formats and a router should not depend on them.
     app.state.http_client = httpx.AsyncClient(
         trust_env=False, proxy=_env_proxy())
+    # On demand probing state, per instance like everything else.
+    probe_state = {"lock": asyncio.Lock(), "last_at": None,
+                   "last_wall_at": None, "free_checks": {}}
+    app.state.probe_state = probe_state
+
+    async def _probe_one_on_demand(runtime):
+        provider = runtime.provider
+        if runtime.killed:
+            return
+        if getattr(provider, "paid_probe_only", False):
+            # Every probe call for this provider is billable, so it
+            # is never probed on demand, whatever the traffic.
+            probe_state["free_checks"][provider.id] = {
+                "skipped": "paid probe only, never run on demand",
+                "checked_at": None}
+            return
+        if (not provider.configured
+                and not getattr(provider, "free_probe_without_key",
+                                False)):
+            return
+        if provider.configured and not runtime.breaker.allow():
+            return
+        try:
+            outcome = await asyncio.wait_for(
+                provider.probe(app.state.http_client, paid=False),
+                timeout=20.0)
+        except Exception as exc:  # a probe must never break status
+            outcome = ProbeOutcome(False, None, "error",
+                                   f"probe raised: {exc}")
+        if provider.configured:
+            registry.record_probe(runtime, outcome)
+        else:
+            # Keyless catalog or metadata evidence only. It is not
+            # recorded as provider health, because the provider
+            # still cannot serve without a key.
+            probe_state["free_checks"][provider.id] = {
+                "ok": outcome.ok,
+                "kind": outcome.kind,
+                "detail": outcome.detail,
+                "checked_at": time.time(),
+                "configured": False,
+                "note": ("free keyless check only; provider stays "
+                         "not_configured and is never routed to"),
+            }
+
+    async def maybe_probe_on_demand():
+        """Serverless substitute for the background probe loop.
+
+        Runs free probes at most once per interval per instance,
+        single flight, when a status or models request arrives and
+        the last run is older than the interval. Paid probes never
+        run here. Concurrent callers wait for the same run instead
+        of starting their own.
+        """
+        if not settings.on_demand_probing:
+            return
+        interval = max(1.0, settings.on_demand_probe_interval_s)
+        last = probe_state["last_at"]
+        if last is not None and time.monotonic() - last < interval:
+            return
+        async with probe_state["lock"]:
+            last = probe_state["last_at"]
+            if (last is not None
+                    and time.monotonic() - last < interval):
+                return
+            probe_state["last_at"] = time.monotonic()
+            probe_state["last_wall_at"] = time.time()
+            await asyncio.gather(*(
+                _probe_one_on_demand(runtime)
+                for runtime in registry.runtimes.values()))
+
+    def probing_payload():
+        return {
+            "mode": ("on_demand" if settings.on_demand_probing
+                     else "background_loop" if start_background
+                     else "off"),
+            "interval_seconds": settings.on_demand_probe_interval_s,
+            "last_on_demand_at": probe_state["last_wall_at"],
+            "paid_probes_on_demand": False,
+            "free_checks": probe_state["free_checks"],
+            "detail": ("Free probes run on demand at most once per "
+                       "interval per instance when status or models "
+                       "is requested. Paid probes never run on "
+                       "demand."),
+        }
+
+    def runtime_payload():
+        return {
+            "mode": ("serverless_on_demand"
+                     if settings.on_demand_probing
+                     else "background_loops" if start_background
+                     else "no_background_loops"),
+            "state_scope": "per_instance",
+            "state_detail": ("Scores, breaker state, kill switch "
+                             "flags and the search cache live in "
+                             "this instance memory only. They can "
+                             "differ between concurrent instances "
+                             "and reset when an instance is "
+                             "replaced. The kill switch is not "
+                             "global until state is shared."),
+            "kill_switch_scope": "per_instance",
+            "request_deadline_seconds": settings.request_deadline_s,
+            "upload_limit_bytes": UPLOAD_LIMIT_BYTES,
+            "upload_limit_mb": 4.5,
+            "platform_note": ("Vercel Hobby caps request bodies "
+                              "at 4.5 MB, so file uploads through "
+                              "this router are limited to 4.5 MB."),
+        }
+
+    def new_deadline():
+        return time.monotonic() + max(0.1,
+                                      settings.request_deadline_s)
+
+    async def run_with_deadline(factory, deadline_at):
+        remaining = deadline_at - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("router request deadline exceeded")
+        return await asyncio.wait_for(factory(), timeout=remaining)
 
     # Helpers ------------------------------------------------------
 
@@ -223,12 +351,13 @@ def create_app(settings=None, providers=None, chain_cache=None,
                                 "state": "not_configured"})
         return entries
 
-    def unavailable(capability, tried, message=None):
+    def unavailable(capability, tried, message=None, code=None):
         retry = registry.retry_hint_s(capability)
         return JSONResponse(
             error_body(message or f"every {capability} provider is "
                                   f"unavailable",
-                       providers_tried=tried, retry_after=retry),
+                       providers_tried=tried, retry_after=retry,
+                       code=code),
             status_code=503, headers={"Retry-After": str(retry)})
 
     # Routes ---------------------------------------------------------
@@ -251,18 +380,33 @@ def create_app(settings=None, providers=None, chain_cache=None,
 
     @app.get("/v1/status")
     async def status():
+        await maybe_probe_on_demand()
         payload = {"router": "subnet-router",
                    "generated_at": time.time()}
         payload.update(registry.status(chain_cache))
         payload["chain"] = chain_cache.status_payload()
         payload["network"] = network_status()
+        payload["runtime"] = runtime_payload()
+        payload["probing"] = probing_payload()
         notes = []
         for item in payload["providers"]:
             if item["state"] == "not_configured":
-                notes.append(
-                    f"{item['name']} has no key configured on this "
-                    f"router yet, so it is shown as not_configured "
-                    f"and is never probed or routed to.")
+                provider = registry.runtimes[item["id"]].provider
+                if getattr(provider, "free_probe_without_key",
+                           False):
+                    notes.append(
+                        f"{item['name']} has no key configured on "
+                        f"this router yet, so it is shown as "
+                        f"not_configured and is never routed to. "
+                        f"Only its free keyless catalog or metadata "
+                        f"check runs, and that does not prove it "
+                        f"can serve traffic.")
+                else:
+                    notes.append(
+                        f"{item['name']} has no key configured on "
+                        f"this router yet, so it is shown as "
+                        f"not_configured and is never probed or "
+                        f"routed to.")
             if item["simulated"]:
                 notes.append(
                     "simulated-chat is a local stand-in, not a real "
@@ -279,6 +423,19 @@ def create_app(settings=None, providers=None, chain_cache=None,
                 "like for like replacements, and a failover "
                 "between them changes the kind of results a "
                 "search returns.")
+        notes.append(payload["runtime"]["state_detail"])
+        notes.append(payload["runtime"]["platform_note"])
+        if settings.on_demand_probing:
+            notes.append(payload["probing"]["detail"])
+        if payload["chain"].get("source") == "scheduled_snapshot":
+            age = payload["chain"].get("age_seconds")
+            notes.append(
+                "Chain health comes from a scheduled snapshot at "
+                f"block {payload['chain'].get('block')}, "
+                f"{int(age) if age is not None else 'unknown'} "
+                "seconds old"
+                + (", and it is stale." if payload["chain"].get(
+                    "stale") else "."))
         if payload["chain"]["status"] == "error":
             notes.append(
                 "The last on-chain read failed: "
@@ -291,15 +448,37 @@ def create_app(settings=None, providers=None, chain_cache=None,
     @app.get("/v1/chat/models")
     async def chat_models():
         """Model names from the live Chutes catalog, as read by the
-        last probe. The demo page offers these as choices so it
-        never has to hard code a model name; the list is empty
-        until the first probe lands."""
+        last probe. The catalog call is free and keyless, so the
+        list can be live even while Chutes chat stays
+        not_configured for lack of a key. That distinction is
+        stated in the payload, never blurred."""
+        await maybe_probe_on_demand()
         runtime = registry.runtimes.get("chutes")
         catalog = []
+        configured = False
+        checked_at = None
+        catalog_error = None
         if runtime is not None:
             catalog = list(getattr(runtime.provider, "catalog", []))
-        return {"provider": "chutes", "subnet": 64, "models": catalog,
-                "source": "live Chutes catalog from the last probe"}
+            configured = runtime.provider.configured
+            checked_at = getattr(runtime.provider,
+                                 "catalog_checked_at", None)
+            catalog_error = getattr(runtime.provider,
+                                    "catalog_error", None)
+        payload = {"provider": "chutes", "subnet": 64,
+                   "models": catalog,
+                   "configured": configured,
+                   "catalog_checked_at": checked_at,
+                   "catalog_error": catalog_error,
+                   "source": ("live Chutes catalog from the last "
+                              "free keyless probe")}
+        if not configured:
+            payload["note"] = ("The catalog is readable without a "
+                               "key, but Chutes chat is "
+                               "not_configured on this router and "
+                               "is never routed to until a key is "
+                               "set.")
+        return payload
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
@@ -325,6 +504,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
                    if k in body}
         requested_model = body.get("model")
         client = app.state.http_client
+        deadline_at = new_deadline()
         tried = []
         for runtime in registry.eligible("chat", chain_cache):
             provider = runtime.provider
@@ -339,8 +519,23 @@ def create_app(settings=None, providers=None, chain_cache=None,
                 if default_model:
                     attempt_payload["model"] = default_model
             try:
-                result, latency = await provider.chat(
-                    client, attempt_payload)
+                result, latency = await run_with_deadline(
+                    lambda: provider.chat(client, attempt_payload),
+                    deadline_at)
+            except TimeoutError:
+                registry.record_call(runtime, False, None)
+                tried.append({
+                    "provider": provider.id,
+                    "state": registry.state(runtime, chain_cache),
+                    "error": ("router total request deadline of "
+                              f"{settings.request_deadline_s:g} "
+                              "seconds exceeded")})
+                return unavailable(
+                    "chat", tried + skipped_entries("chat"),
+                    message=("the router total request deadline "
+                             "was exceeded before a provider "
+                             "answered"),
+                    code="deadline_exceeded")
             except ProviderError as exc:
                 registry.record_call(runtime, False, None)
                 tried.append(tried_entry(runtime, exc))
@@ -351,8 +546,26 @@ def create_app(settings=None, providers=None, chain_cache=None,
                         retry_payload = dict(attempt_payload,
                                              model=fallback)
                         try:
-                            result, latency = await provider.chat(
-                                client, retry_payload)
+                            result, latency = await run_with_deadline(
+                                lambda: provider.chat(
+                                    client, retry_payload),
+                                deadline_at)
+                        except TimeoutError:
+                            registry.record_call(runtime, False, None)
+                            tried.append({
+                                "provider": provider.id,
+                                "state": registry.state(
+                                    runtime, chain_cache),
+                                "error": ("router total request "
+                                          "deadline exceeded")})
+                            return unavailable(
+                                "chat",
+                                tried + skipped_entries("chat"),
+                                message=("the router total request "
+                                         "deadline was exceeded "
+                                         "before a provider "
+                                         "answered"),
+                                code="deadline_exceeded")
                         except ProviderError as exc2:
                             registry.record_call(runtime, False, None)
                             tried.append(tried_entry(runtime, exc2))
@@ -401,6 +614,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
         allow_stale = request.headers.get(
             "x-allow-stale", "").lower() == "true"
         client = app.state.http_client
+        deadline_at = new_deadline()
         if not fresh:
             entry, age, is_fresh = search_cache.get(query, count,
                                                     summary)
@@ -413,8 +627,24 @@ def create_app(settings=None, providers=None, chain_cache=None,
         for runtime in registry.eligible("search", chain_cache):
             provider = runtime.provider
             try:
-                result, latency = await provider.search(
-                    client, query, count, summary)
+                result, latency = await run_with_deadline(
+                    lambda: provider.search(client, query, count,
+                                            summary),
+                    deadline_at)
+            except TimeoutError:
+                registry.record_call(runtime, False, None)
+                tried.append({
+                    "provider": provider.id,
+                    "state": registry.state(runtime, chain_cache),
+                    "error": ("router total request deadline of "
+                              f"{settings.request_deadline_s:g} "
+                              "seconds exceeded")})
+                return unavailable(
+                    "search", tried + skipped_entries("search"),
+                    message=("the router total request deadline "
+                             "was exceeded before a provider "
+                             "answered"),
+                    code="deadline_exceeded")
             except ProviderError as exc:
                 registry.record_call(runtime, False, None)
                 tried.append(tried_entry(runtime, exc))
@@ -459,6 +689,16 @@ def create_app(settings=None, providers=None, chain_cache=None,
                                      [tried_entry(runtime)])
         return runtime, None
 
+    def too_large_response(size):
+        return JSONResponse(
+            error_body(
+                f"file is {size} bytes, over the 4.5 MB upload "
+                f"limit ({UPLOAD_LIMIT_BYTES} bytes) for this "
+                f"router. Vercel Hobby caps request bodies at "
+                f"4.5 MB.",
+                code="payload_too_large"),
+            status_code=413)
+
     @app.put("/v1/files/{name}")
     async def put_file(name: str, request: Request):
         denied = auth_error(request)
@@ -467,14 +707,34 @@ def create_app(settings=None, providers=None, chain_cache=None,
         if ".." in name:
             return JSONResponse(error_body("invalid file name"),
                                 status_code=400)
+        declared = request.headers.get("content-length")
+        if declared is not None:
+            try:
+                if int(declared) > UPLOAD_LIMIT_BYTES:
+                    return too_large_response(int(declared))
+            except ValueError:
+                pass
         runtime, failure = storage_runtime_or_response()
         if failure:
             return failure
+        deadline_at = new_deadline()
         data = await request.body()
+        if len(data) > UPLOAD_LIMIT_BYTES:
+            return too_large_response(len(data))
         content_type = request.headers.get("content-type")
         try:
-            latency = await runtime.provider.put_file(name, data,
-                                                      content_type)
+            latency = await run_with_deadline(
+                lambda: runtime.provider.put_file(name, data,
+                                                  content_type),
+                deadline_at)
+        except TimeoutError:
+            registry.record_call(runtime, False, None)
+            return JSONResponse(
+                error_body("the router total request deadline was "
+                           "exceeded storing the file",
+                           providers_tried=[tried_entry(runtime)],
+                           code="deadline_exceeded"),
+                status_code=504)
         except ProviderError as exc:
             registry.record_call(runtime, False, None)
             return unavailable("storage", [tried_entry(runtime, exc)])
@@ -496,9 +756,18 @@ def create_app(settings=None, providers=None, chain_cache=None,
         runtime, failure = storage_runtime_or_response()
         if failure:
             return failure
+        deadline_at = new_deadline()
         try:
-            data, content_type, latency = await runtime.provider.get_file(
-                name)
+            data, content_type, latency = await run_with_deadline(
+                lambda: runtime.provider.get_file(name), deadline_at)
+        except TimeoutError:
+            registry.record_call(runtime, False, None)
+            return JSONResponse(
+                error_body("the router total request deadline was "
+                           "exceeded fetching the file",
+                           providers_tried=[tried_entry(runtime)],
+                           code="deadline_exceeded"),
+                status_code=504)
         except ProviderError as exc:
             registry.record_call(runtime, False, None)
             if exc.kind == "client" and exc.status == 404:
@@ -509,6 +778,8 @@ def create_app(settings=None, providers=None, chain_cache=None,
                     status_code=404)
             return unavailable("storage", [tried_entry(runtime, exc)])
         registry.record_call(runtime, True, latency)
+        if len(data) > UPLOAD_LIMIT_BYTES:
+            return too_large_response(len(data))
         return Response(content=data,
                         media_type=content_type
                         or "application/octet-stream",
@@ -529,6 +800,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
         runtime = registry.runtimes["chutes"]
         runtime.killed = killed
         return {"provider": "chutes", "subnet": 64, "killed": killed,
+                "scope": "per_instance",
                 "state": registry.state(runtime, chain_cache),
                 "detail": ("Subnet 64 (Chutes) is out of rotation "
                            "until restored" if killed else
@@ -545,6 +817,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
                                 status_code=404)
         runtime.killed = True
         return {"provider": provider_id, "killed": True,
+                "scope": "per_instance",
                 "state": registry.state(runtime, chain_cache)}
 
     @app.post("/v1/admin/providers/{provider_id}/restore")
@@ -558,6 +831,7 @@ def create_app(settings=None, providers=None, chain_cache=None,
                                 status_code=404)
         runtime.killed = False
         return {"provider": provider_id, "killed": False,
+                "scope": "per_instance",
                 "state": registry.state(runtime, chain_cache)}
 
     return app

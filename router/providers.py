@@ -67,6 +67,15 @@ class Provider:
     # cover different ground, so nobody reads them as like for
     # like replacements.
     coverage = None
+    # True when probe(paid=False) is a free metadata call that
+    # needs no key, so serverless on demand probing may run it
+    # even while the provider itself stays not_configured. The
+    # result is catalog or metadata evidence only, never proof
+    # the provider can serve paid traffic.
+    free_probe_without_key = False
+    # True when every probe call is billable. Such providers are
+    # never probed on demand, only on the slow background cadence.
+    paid_probe_only = False
 
     @property
     def configured(self):
@@ -97,12 +106,15 @@ class ChutesProvider(Provider):
     name = "Chutes"
     capability = "chat"
     netuid = 64
+    free_probe_without_key = True
 
     def __init__(self, settings):
         self.base_url = settings.chutes_base_url.rstrip("/")
         self.api_key = settings.chutes_api_key
         self.timeout_s = settings.chat_timeout_s
         self.catalog = []
+        self.catalog_checked_at = None
+        self.catalog_error = None
 
     @property
     def configured(self):
@@ -113,26 +125,32 @@ class ChutesProvider(Provider):
 
     async def probe(self, client, paid=False):
         started = time.monotonic()
+        self.catalog_checked_at = time.time()
         try:
             resp = await client.get(f"{self.base_url}/models",
                                     timeout=15.0)
         except httpx.TimeoutException:
+            self.catalog_error = "models call timed out"
             return ProbeOutcome(False, None, "models",
-                                "models call timed out")
+                                self.catalog_error)
         except httpx.HTTPError as exc:
+            self.catalog_error = f"models call failed: {exc}"
             return ProbeOutcome(False, None, "models",
-                                f"models call failed: {exc}")
+                                self.catalog_error)
         latency = time.monotonic() - started
         if resp.status_code != 200:
+            self.catalog_error = (f"models call answered HTTP "
+                                  f"{resp.status_code}")
             return ProbeOutcome(False, latency, "models",
-                                f"models call answered HTTP "
-                                f"{resp.status_code}")
+                                self.catalog_error)
         try:
             data = resp.json().get("data", [])
             self.catalog = [m.get("id") for m in data if m.get("id")]
         except ValueError:
+            self.catalog_error = "models call returned invalid JSON"
             return ProbeOutcome(False, latency, "models",
-                                "models call returned invalid JSON")
+                                self.catalog_error)
+        self.catalog_error = None
         return ProbeOutcome(True, latency, "models",
                             f"catalog alive, {len(self.catalog)} models")
 
@@ -330,6 +348,7 @@ class DesearchProvider(Provider):
     name = "Desearch"
     capability = "search"
     netuid = 22
+    free_probe_without_key = True
     coverage = "web and social search"
     PROBE_QUERY = "bittensor"
 
@@ -484,6 +503,7 @@ class DataUniverseProvider(Provider):
     name = "Data Universe"
     capability = "search"
     netuid = 13
+    paid_probe_only = True
     coverage = "social search only (X and Reddit)"
     PROBE_KEYWORD = "bittensor"
     SEARCH_WINDOW_DAYS = 7

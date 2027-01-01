@@ -320,14 +320,44 @@ fixture came from.
 
 ## Hosted demo
 
-The demo also runs on Vercel as a serverless FastAPI app.
-Background probe and chain loops do not run inside Vercel.
-Provider state is held in memory per instance and resets when
-an instance is replaced. The simulated provider works with no
-provider keys configured. Providers with no key show as not
-configured. The Codespace demo remains a backup with the full
-background loops. Local full runs use requirements-full.txt.
-The web demo uses the lighter requirements.txt.
+The demo also runs on Vercel as a serverless FastAPI app, with the
+function duration raised to the 300 second Hobby ceiling and a
+270 second total request deadline inside the router, so sequential
+failover finishes inside the platform limit or answers with the
+router deadline error shape instead of being cut off mid flight.
+
+Background probe and chain loops do not run inside Vercel. In
+their place, free probes run on demand: a status or models request
+runs them at most once per 60 seconds per instance, single flight.
+The Chutes catalog and the Desearch openapi check are free and
+keyless, so the live model list can show even while Chutes chat
+stays not_configured for lack of a key, and the payload says so.
+Paid probes never run on demand. Data Universe, whose every probe
+call is billable, is never probed on demand at all.
+
+Chain health comes from a scheduled snapshot. A GitHub Actions
+workflow reads finney every 15 minutes with no keys and no paid
+calls and commits router/chain_snapshot.json. The hosted demo
+serves it with its block number and age, labels it stale after
+30 minutes, and only trusts the collapsed subnet signal from a
+read under an hour old. GitHub may delay scheduled runs, and the
+age label makes that visible instead of hiding it.
+
+Provider state is held in memory per instance and resets when an
+instance is replaced. Scores, breaker state, kill switch flags and
+the search cache can differ between concurrent instances. The kill
+switch is per instance, not global, until state is shared, and the
+status payload and demo page say so. File uploads are limited to
+4.5 MB, the Vercel Hobby request body ceiling, enforced by the
+router with a clean 413 and stated on the demo page.
+
+The simulated provider works with no provider keys configured.
+Providers with no key show as not configured and are never routed
+to. The Codespace demo remains a backup with the full background
+loops, and its start hook installs requirements-full.txt so the
+chain loop has its reader. Local full runs use
+requirements-full.txt. The web demo uses the lighter
+requirements.txt.
 
 ## Network status banner
 

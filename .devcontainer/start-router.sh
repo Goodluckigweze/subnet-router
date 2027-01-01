@@ -15,7 +15,7 @@ SRVLOG=/workspaces/subnet-router/router-server.log
     python3 -m venv venv || echo "venv creation failed"
     ./venv/bin/pip install --upgrade pip
   fi
-  ./venv/bin/pip install -r requirements.txt
+  ./venv/bin/pip install -r requirements-full.txt
   echo "pip install exit: $?"
   if pgrep -f "uvicorn router.app:app" >/dev/null 2>&1; then
     echo "router already running"

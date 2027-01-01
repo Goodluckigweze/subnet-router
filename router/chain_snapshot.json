@@ -1,0 +1,34 @@
+{
+  "block": 9848004,
+  "generated_at": 1798794098.2519798,
+  "subnets": {
+    "13": {
+      "active_validators": 7,
+      "emission_share": 0.007194244604316547,
+      "miner_count": 248,
+      "tempo_blocks": 360,
+      "validator_count": 8
+    },
+    "22": {
+      "active_validators": 4,
+      "emission_share": 0.007194244604316547,
+      "miner_count": 251,
+      "tempo_blocks": 360,
+      "validator_count": 5
+    },
+    "64": {
+      "active_validators": 13,
+      "emission_share": 0.007194244604316547,
+      "miner_count": 238,
+      "tempo_blocks": 360,
+      "validator_count": 18
+    },
+    "75": {
+      "active_validators": 11,
+      "emission_share": 0.007194244604316547,
+      "miner_count": 245,
+      "tempo_blocks": 360,
+      "validator_count": 11
+    }
+  }
+}

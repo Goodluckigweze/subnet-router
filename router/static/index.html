@@ -410,7 +410,7 @@
 
     <section class="panel" id="storage-panel" aria-label="File storage">
       <h2>Store a file <span class="badge" id="file-routing"></span></h2>
-      <p class="panel-sub">Upload a file, then watch the router fetch it back and check the bytes match.</p>
+      <p class="panel-sub">Upload a file, then watch the router fetch it back and check the bytes match. Uploads are limited to 4.5 MB on this hosted demo, the Vercel Hobby request body ceiling.</p>
       <div id="file-unavailable" class="warn" hidden></div>
       <div id="file-drop" tabindex="0" role="button" aria-label="Drop a file or click to choose one">
         <span class="drop-title">Drop a file here</span>
@@ -428,7 +428,7 @@
         <button id="restore-subnet-64">Restore Subnet 64</button>
       </div>
       <div id="kill-result"></div>
-      <p class="small" style="margin-top:18px">The kill switch needs the admin key from ROUTER_ADMIN_KEY, entered above. If this router was started without one, the buttons answer 503 and stay disabled here.</p>
+      <p class="small" style="margin-top:18px">The kill switch needs the admin key from ROUTER_ADMIN_KEY, entered above. If this router was started without one, the buttons answer 503 and stay disabled here. On the hosted demo the kill state is per instance: it binds the instance that took the request, not every concurrent instance, and resets when an instance is replaced.</p>
     </section>
   </div>
 
@@ -624,8 +624,11 @@
             + "leave the model blank and the router picks one, or type a name to try anyway.";
         } else {
           hint.textContent = "Model names from the live Chutes catalog ("
-            + data.models.length + " models on the last probe). Leave it "
-            + "blank and the router picks, or pick one yourself.";
+            + data.models.length + " models on the last free probe). "
+            + (data.configured
+              ? "Leave it blank and the router picks, or pick one yourself."
+              : "The catalog is readable without a key, but Chutes chat "
+                + "is not configured on this router yet.");
         }
       })
       .catch(function () { /* the model field still works by typing */ });
@@ -793,6 +796,12 @@
   function uploadFile(file) {
     var resultBox = document.getElementById("file-result");
     if (!file) { return; }
+    if (file.size > 4500000) {
+      resultBox.innerHTML = '<div class="error"><strong>File too large.</strong><p>'
+        + esc(file.name) + " is " + file.size
+        + " bytes, over the 4.5 MB upload limit for this hosted demo.</p></div>";
+      return;
+    }
     resultBox.innerHTML = "<p>Uploading " + esc(file.name) + "…</p>";
     var reader = new FileReader();
     reader.onload = function () {
