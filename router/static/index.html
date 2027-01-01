@@ -4,172 +4,461 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Subnet Router demo</title>
+<meta name="description" content="One endpoint, one key, one steady service in front of live Bittensor subnet services, with honest provider labels and visible failover.">
 <style>
-  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-         max-width: 960px; margin: 0 auto; padding: 16px;
-         color: #1c1c1c; background: #fafafa; line-height: 1.5; }
-  h1 { font-size: 1.6rem; margin-bottom: 4px; }
-  h2 { font-size: 1.15rem; margin-top: 0; }
-  .sub { color: #555; margin-top: 0; }
-  section { background: #fff; border: 1px solid #ddd; border-radius: 8px;
-            padding: 16px; margin: 16px 0; }
-  #scoreboard { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-                gap: 12px; }
-  .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px;
-          background: #fff; }
-  .card h3 { margin: 0 0 4px 0; font-size: 1rem; }
-  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px;
-          font-size: 0.8rem; font-weight: 600; }
-  .pill.healthy { background: #d9f2dd; color: #14532d; }
-  .pill.degraded { background: #fef3c7; color: #713f12; }
-  .pill.down, .pill.killed { background: #fee2e2; color: #7f1d1d; }
-  .pill.not_configured { background: #e5e7eb; color: #374151; }
-  .pill.unknown { background: #e5e7eb; color: #374151; }
-  .badge { display: inline-block; font-size: 0.8rem; background: #eef2ff;
-           color: #3730a3; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
-  .badge.standin { background: #fef9c3; color: #713f12; }
-  .badge.nonsubnet { background: #f3e8ff; color: #581c87; }
-  .meta { font-size: 0.85rem; color: #444; margin: 4px 0; }
-  .note { font-size: 0.85rem; color: #555; }
-  label { display: block; font-weight: 600; margin: 10px 0 4px 0; }
-  input[type="text"], input[type="password"], textarea, select {
-    width: 100%; box-sizing: border-box; padding: 8px; font-size: 1rem;
-    border: 1px solid #bbb; border-radius: 6px; }
-  textarea { min-height: 70px; resize: vertical; }
-  button { padding: 9px 16px; font-size: 1rem; border-radius: 6px;
-           border: 1px solid #888; background: #fff; cursor: pointer;
-           margin-top: 10px; }
-  button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
-  button.danger { background: #b91c1c; color: #fff; border-color: #b91c1c; }
-  button:disabled { opacity: 0.5; cursor: not-allowed; }
-  .answer { white-space: pre-wrap; background: #f6f6f6; border-radius: 6px;
-            padding: 12px; margin-top: 10px; }
-  .answer.simulated { background: #fef9c3; }
-  .warn { background: #fef9c3; border: 1px solid #eab308; border-radius: 6px;
-          padding: 10px; margin-top: 10px; font-size: 0.9rem; }
-  .error { background: #fee2e2; border: 1px solid #ef4444; border-radius: 6px;
-           padding: 10px; margin-top: 10px; font-size: 0.9rem; }
-  .ok { background: #d9f2dd; border: 1px solid #22c55e; border-radius: 6px;
-        padding: 10px; margin-top: 10px; font-size: 0.9rem; }
-  .result { margin-top: 10px; }
-  .result a { color: #1d4ed8; word-break: break-all; }
-  .result li { margin-bottom: 8px; }
-  #file-drop { border: 2px dashed #999; border-radius: 8px; padding: 24px;
-              text-align: center; color: #555; cursor: pointer; margin-top: 10px; }
-  #file-drop.over { border-color: #1d4ed8; background: #eff6ff; }
-  .row { display: flex; gap: 12px; flex-wrap: wrap; }
-  .row > div { flex: 1; min-width: 200px; }
-  .small { font-size: 0.85rem; color: #555; }
-  footer { font-size: 0.85rem; color: #666; margin: 24px 0; }
+  :root{
+    --ink:#13201d; --ink-2:#43534f; --muted:#6b7a75;
+    --paper:#f5f7f4; --surface:#ffffff; --surface-2:#eef3ef;
+    --line:#dce5de; --line-strong:#c4d2c7;
+    --teal:#0b6e5d; --teal-dark:#084f43; --teal-soft:#e2f1ec;
+    --amber:#b45309; --amber-soft:#fdf3d7;
+    --red:#b42318; --red-soft:#fdecea;
+    --green-soft:#dcf2e3; --green-ink:#14532d;
+    --radius:18px; --radius-sm:12px;
+    --shadow:0 1px 2px rgba(19,32,29,.05),0 12px 32px -18px rgba(19,32,29,.22);
+    --shadow-lift:0 2px 4px rgba(19,32,29,.05),0 20px 40px -20px rgba(19,32,29,.28);
+    --ease:cubic-bezier(.22,.8,.28,1);
+    --wrap:1180px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; color:var(--ink); background:var(--paper);
+    font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+    line-height:1.55; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+    overflow-x:hidden;
+  }
+  /* Soft route-light wash behind the hero only. One quiet background, no grid. */
+  body::before{
+    content:""; position:absolute; inset:0 0 auto 0; height:640px; z-index:-1; pointer-events:none;
+    background:
+      radial-gradient(560px 320px at 82% -40px, rgba(11,110,93,.14), transparent 68%),
+      radial-gradient(480px 300px at 8% 40px, rgba(217,164,65,.12), transparent 70%),
+      linear-gradient(180deg,#fbfcfa 0%, var(--paper) 100%);
+  }
+  a{color:var(--teal-dark)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;
+       background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;white-space:nowrap}
+  ::selection{background:#bfe3d6}
+
+  /* ---------- Reveal: one motion system (blur + fade + rise) ---------- */
+  @keyframes reveal{from{opacity:0;filter:blur(8px);transform:translateY(14px)}
+                    to{opacity:1;filter:blur(0);transform:none}}
+  .reveal{animation:reveal .7s var(--ease) both}
+  .reveal-1{animation-delay:.05s}.reveal-2{animation-delay:.14s}
+  .reveal-3{animation-delay:.23s}.reveal-4{animation-delay:.32s}
+
+  /* ---------- Sticky nav ---------- */
+  .nav{
+    position:sticky; top:0; z-index:50;
+    background:rgba(251,252,250,.86); backdrop-filter:blur(14px) saturate(1.4);
+    -webkit-backdrop-filter:blur(14px) saturate(1.4);
+    border-bottom:1px solid var(--line);
+  }
+  .nav-inner{max-width:var(--wrap);margin:0 auto;padding:0 24px;height:64px;
+             display:flex;align-items:center;gap:28px}
+  .brand{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--ink);
+         font-weight:750;letter-spacing:-.02em;font-size:1.05rem;white-space:nowrap}
+  .brand svg{flex:none;display:block}
+  .brand small{display:block;font-weight:550;color:var(--muted);font-size:.72rem;letter-spacing:.01em;line-height:1.2}
+  .nav-links{display:flex;gap:4px;margin-left:auto;align-items:center}
+  .nav-links a{color:var(--ink-2);text-decoration:none;font-size:.93rem;font-weight:560;
+               padding:8px 12px;border-radius:999px;transition:background .2s var(--ease),color .2s var(--ease)}
+  .nav-links a:hover{background:var(--surface-2);color:var(--ink)}
+  .nav-cta{margin-left:10px;background:var(--teal);color:#fff !important;font-weight:650 !important;
+           padding:9px 18px !important;box-shadow:0 8px 18px -10px rgba(11,110,93,.8);
+           transition:background .2s var(--ease),transform .2s var(--ease)}
+  .nav-cta:hover{background:var(--teal-dark) !important;transform:translateY(-1px)}
+
+  .wrap{max-width:var(--wrap);margin:0 auto;padding:0 24px 72px}
+  section{scroll-margin-top:88px}
+
+  /* ---------- Hero ---------- */
+  .hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,.85fr);
+        gap:56px;align-items:center;padding:72px 0 28px}
+  .status-chip{display:inline-flex;align-items:center;gap:8px;background:var(--surface);
+    border:1px solid var(--line);border-radius:999px;padding:6px 14px 6px 10px;
+    font-size:.84rem;font-weight:600;color:var(--ink-2);box-shadow:var(--shadow)}
+  .status-chip .dot{width:8px;height:8px;border-radius:50%;background:var(--teal);flex:none;
+    box-shadow:0 0 0 0 rgba(11,110,93,.45);animation:pulse 2.6s var(--ease) infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(11,110,93,.4)}70%{box-shadow:0 0 0 8px rgba(11,110,93,0)}100%{box-shadow:0 0 0 0 rgba(11,110,93,0)}}
+  h1{font-size:clamp(2.35rem,5.2vw,3.7rem);line-height:1.06;letter-spacing:-.035em;
+     font-weight:800;margin:22px 0 0;max-width:15.5ch}
+  /* Animated gradient headline word (React Bits pattern, plain CSS). */
+  .gradient-word{
+    background:linear-gradient(100deg,var(--teal) 0%,#159a7c 32%,#c9932b 58%,var(--teal) 100%);
+    background-size:220% 100%;-webkit-background-clip:text;background-clip:text;
+    -webkit-text-fill-color:transparent;color:transparent;
+    animation:gradient-slide 7s ease-in-out infinite;
+  }
+  @keyframes gradient-slide{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+  .lede{font-size:1.14rem;color:var(--ink-2);max-width:54ch;margin:22px 0 0}
+  .hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:32px}
+  .btn{display:inline-flex;align-items:center;gap:9px;text-decoration:none;font-weight:680;
+       font-size:1rem;border-radius:999px;padding:13px 26px;border:1px solid transparent;
+       transition:transform .2s var(--ease),background .2s var(--ease),border-color .2s var(--ease),box-shadow .2s var(--ease)}
+  .btn-primary{background:var(--teal);color:#fff;box-shadow:0 14px 26px -14px rgba(11,110,93,.85)}
+  .btn-primary:hover{background:var(--teal-dark);transform:translateY(-2px)}
+  .btn-ghost{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
+  .btn-ghost:hover{border-color:var(--teal);color:var(--teal-dark);transform:translateY(-2px)}
+  .btn svg{flex:none}
+  .hero-note{margin-top:20px;font-size:.9rem;color:var(--muted);max-width:52ch}
+
+  /* Routing status summary card (spotlight hover) */
+  .summary{
+    position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);
+    border-radius:22px;padding:28px;box-shadow:var(--shadow-lift);
+  }
+  .summary::before,.panel::before,.card::before{
+    content:"";position:absolute;inset:0;pointer-events:none;opacity:0;
+    background:radial-gradient(420px 260px at 85% -10%,rgba(21,154,124,.14),transparent 65%);
+    transition:opacity .35s var(--ease);
+  }
+  .summary:hover::before,.panel:hover::before,.card:hover::before{opacity:1}
+  .summary h2{font-size:.95rem;margin:0;font-weight:720;letter-spacing:-.01em;
+              display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .summary .live{font-size:.76rem;font-weight:700;color:var(--teal-dark);background:var(--teal-soft);
+                 border-radius:999px;padding:3px 10px;white-space:nowrap}
+  #routing-line{font-size:1.06rem;font-weight:620;line-height:1.5;margin:16px 0 0;overflow-wrap:anywhere}
+  #network-banner{margin:10px 0 0;color:var(--muted);font-size:.9rem;overflow-wrap:anywhere}
+  #network-banner:empty{display:none}
+  .summary hr{border:0;border-top:1px solid var(--line);margin:22px 0}
+  .legend{display:grid;gap:11px;margin:0;padding:0;list-style:none;font-size:.9rem;color:var(--ink-2)}
+  .legend li{display:grid;grid-template-columns:138px minmax(0,1fr);gap:12px;align-items:start}
+  .legend .pill,.legend .badge{white-space:nowrap;justify-self:start}
+  .legend .pill{margin-top:1px;flex:none}
+
+  /* ---------- Sections ---------- */
+  .section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:32px;margin:56px 0 22px}
+  .section-head h2{font-size:clamp(1.55rem,3vw,2rem);letter-spacing:-.03em;line-height:1.12;margin:0;font-weight:780}
+  .section-head p{margin:10px 0 0;color:var(--ink-2);max-width:68ch}
+  .panel{
+    position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);
+    border-radius:var(--radius);padding:28px;box-shadow:var(--shadow);
+  }
+  .panel > *{position:relative}
+  .panel h2{font-size:1.28rem;letter-spacing:-.02em;margin:0;font-weight:740;
+            display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+  .panel .panel-sub{color:var(--ink-2);margin:10px 0 0;font-size:.96rem}
+  .small{font-size:.87rem;color:var(--muted)}
+  .meta{font-size:.9rem;color:var(--ink-2);margin:4px 0;overflow-wrap:anywhere}
+  .note{font-size:.9rem;color:var(--ink-2);margin:12px 0 0}
+
+  /* ---------- Scoreboard ---------- */
+  #scoreboard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+  #scoreboard > p{grid-column:1/-1;color:var(--muted);margin:8px 0}
+  .card{
+    position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);
+    border-radius:var(--radius);padding:22px;box-shadow:var(--shadow);
+    transition:transform .25s var(--ease),border-color .25s var(--ease),box-shadow .25s var(--ease);
+  }
+  .card:hover{transform:translateY(-3px);border-color:var(--line-strong);box-shadow:var(--shadow-lift)}
+  .card > *{position:relative}
+  .card h3{margin:0;font-size:1.06rem;font-weight:730;letter-spacing:-.015em;
+           display:flex;align-items:center;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
+  .card p{margin:0}
+  .card p:nth-of-type(1){margin-top:14px}
+  .card p:nth-of-type(2){margin-top:16px;padding-top:16px;border-top:1px solid var(--line);
+                         font-size:.9rem;color:var(--muted)}
+  .card p:nth-of-type(2) strong{display:block;font-size:1.65rem;line-height:1.15;color:var(--ink);
+                                letter-spacing:-.03em;font-weight:800}
+  .card p:nth-of-type(n+3){margin-top:6px;font-size:.9rem;color:var(--ink-2);overflow-wrap:anywhere}
+  #status-notes{margin-top:18px;border-left:3px solid var(--line-strong);padding-left:16px}
+  #status-notes .note{font-size:.88rem;color:var(--muted);margin:7px 0}
+  #status-notes:empty{display:none}
+
+  .pill{display:inline-block;padding:3px 11px;border-radius:999px;font-size:.79rem;font-weight:700;line-height:1.45}
+  .pill.healthy{background:var(--green-soft);color:var(--green-ink)}
+  .pill.degraded{background:var(--amber-soft);color:#713f12}
+  .pill.down,.pill.killed{background:var(--red-soft);color:#7f1d1d}
+  .pill.not_configured{background:#e8ece9;color:#47534e}
+  .pill.unknown{background:#e8ece9;color:#47534e}
+  .badge{display:inline-block;font-size:.78rem;font-weight:650;background:var(--teal-soft);
+         color:var(--teal-dark);border-radius:999px;padding:3px 10px;line-height:1.45}
+  .badge:empty{display:none}
+  .badge.standin{background:var(--amber-soft);color:#713f12}
+  .badge.nonsubnet{background:#efe7f7;color:#4c2a72}
+
+  /* ---------- Keys + tools grid ---------- */
+  .keys{margin-top:16px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .tools{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;align-items:stretch}
+  .tools .panel{display:flex;flex-direction:column}
+  .tools form{display:flex;flex-direction:column;flex:1}
+  .tools form .submit-row{margin-top:auto;padding-top:18px}
+  label{display:block;font-weight:650;font-size:.93rem;margin:18px 0 7px}
+  .keys label,.tools label:first-of-type{margin-top:0}
+  .tools form label:first-child{margin-top:20px}
+  input[type="text"],input[type="password"],textarea,select{
+    width:100%;padding:12px 14px;font:inherit;font-size:1rem;color:var(--ink);
+    background:#fcfdfc;border:1px solid var(--line-strong);border-radius:var(--radius-sm);
+    transition:border-color .2s var(--ease),box-shadow .2s var(--ease),background .2s var(--ease);
+  }
+  textarea{min-height:96px;resize:vertical}
+  input:focus,textarea:focus,select:focus{outline:none;border-color:var(--teal);background:#fff;
+    box-shadow:0 0 0 4px rgba(11,110,93,.16)}
+  ::placeholder{color:#93a29b}
+  button{font:inherit;font-weight:680;font-size:.98rem;border-radius:999px;padding:12px 24px;
+         border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);cursor:pointer;
+         transition:transform .2s var(--ease),background .2s var(--ease),border-color .2s var(--ease)}
+  button:hover{transform:translateY(-1px);border-color:var(--teal)}
+  button.primary{background:var(--teal);color:#fff;border-color:var(--teal);
+                 box-shadow:0 12px 22px -14px rgba(11,110,93,.9)}
+  button.primary:hover{background:var(--teal-dark)}
+  button.danger{background:var(--red);color:#fff;border-color:var(--red);
+                box-shadow:0 12px 22px -14px rgba(180,35,24,.8)}
+  button.danger:hover{background:#93200f;border-color:#93200f}
+  button:disabled{opacity:.5;cursor:not-allowed;transform:none}
+  :focus-visible{outline:3px solid rgba(11,110,93,.45);outline-offset:2px}
+
+  .answer{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);
+          border:1px solid var(--line);border-radius:var(--radius-sm);padding:16px;margin-top:18px}
+  .answer.simulated{background:var(--amber-soft);border-color:#ecd28a}
+  .answer p{margin:0 0 8px}.answer p:last-child{margin-bottom:0}
+  .warn{background:var(--amber-soft);border:1px solid #ecd28a;border-radius:var(--radius-sm);
+        padding:14px 16px;margin-top:18px;font-size:.93rem;overflow-wrap:anywhere}
+  .error{background:var(--red-soft);border:1px solid #f3b8b1;border-radius:var(--radius-sm);
+         padding:14px 16px;margin-top:18px;font-size:.93rem;overflow-wrap:anywhere}
+  .ok{background:var(--green-soft);border:1px solid #a9d8ba;border-radius:var(--radius-sm);
+      padding:14px 16px;margin-top:18px;font-size:.93rem;overflow-wrap:anywhere}
+  .result{margin-top:18px;overflow-wrap:anywhere}
+  .result ol{padding-left:22px;margin:14px 0 0}
+  .result li{margin-bottom:14px}
+  .result a{font-weight:620;overflow-wrap:anywhere}
+  #file-drop{
+    margin-top:20px;border:2px dashed var(--line-strong);border-radius:var(--radius);
+    padding:44px 24px;text-align:center;color:var(--ink-2);cursor:pointer;background:#fcfdfc;
+    transition:border-color .2s var(--ease),background .2s var(--ease),transform .2s var(--ease);
+  }
+  #file-drop:hover{border-color:var(--teal);background:var(--teal-soft)}
+  #file-drop.over{border-color:var(--teal);background:var(--teal-soft);transform:scale(1.01)}
+  #file-drop .drop-title{display:block;font-weight:700;color:var(--ink);font-size:1.02rem;margin-bottom:6px}
+  .kill-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}
+
+  /* ---------- Why ---------- */
+  .why-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}
+  .why-card{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
+  .why-card h3{margin:0 0 10px;font-size:1.05rem;letter-spacing:-.015em}
+  .why-card p{margin:0;color:var(--ink-2)}
+  .why-lede{font-size:1.05rem;color:var(--ink-2);max-width:72ch;margin:14px 0 0}
+  .honest{margin-top:16px;background:var(--amber-soft);border:1px solid #ecd28a;
+          border-radius:var(--radius);padding:20px 24px;font-size:.94rem;color:#5c4310}
+  .honest strong{color:#713f12}
+  footer{border-top:1px solid var(--line);margin-top:64px;padding-top:26px;
+         font-size:.9rem;color:var(--muted);display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap}
+
+  /* ---------- Mobile first adjustments ---------- */
+  @media (max-width:980px){
+    .hero{grid-template-columns:1fr;gap:36px;padding:48px 0 40px}
+    h1{max-width:16ch}
+    #scoreboard{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .tools,.why-grid{grid-template-columns:1fr}
+    .nav-links a:not(.nav-cta){display:none}
+  }
+  @media (max-width:620px){
+    .nav-inner{padding:0 16px;height:58px}
+    .brand small{display:none}
+    .wrap{padding:0 16px 56px}
+    .hero{padding:36px 0 32px;gap:28px}
+    h1{font-size:2.3rem}
+    .lede{font-size:1.05rem}
+    .hero-actions .btn{flex:1;justify-content:center;padding:13px 12px;white-space:nowrap;font-size:.97rem}
+    .summary,.panel{padding:22px}
+    .legend li{grid-template-columns:118px minmax(0,1fr);gap:10px}
+    .section-head{margin:44px 0 18px}
+    #scoreboard{grid-template-columns:1fr}
+    .row{grid-template-columns:1fr}
+    .kill-actions button{flex:1;white-space:nowrap;padding:12px 10px;font-size:.94rem}
+    #file-drop{padding:34px 18px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;
+                          transition-duration:.01ms !important}
+    .reveal{opacity:1;filter:none;transform:none}
+    .gradient-word{animation:none}
+    .status-chip .dot{animation:none}
+  }
 </style>
 </head>
 <body>
-<h1>Subnet Router</h1>
-<p class="sub">One endpoint, one key, one steady service in front of live Bittensor subnet services. This page talks to the router running on this machine.</p>
 
-<section aria-label="Scoreboard">
-  <h2>Scoreboard</h2>
-  <p class="small">Live state, score and latency for every provider, refreshed every 5 seconds from <code>GET /v1/status</code>. The scoreboard reads from memory, so it stays up even when every provider behind it is down.</p>
-  <div id="network-banner" class="meta"></div>
-  <div id="scoreboard"><p>Loading the scoreboard…</p></div>
-  <div id="routing-line" class="meta"></div>
-  <div id="status-notes"></div>
-</section>
-
-<section aria-label="Keys">
-  <h2>Keys for this demo</h2>
-  <div class="row">
-    <div>
-      <label for="router-key">Router key</label>
-      <input type="password" id="router-key" autocomplete="off"
-             placeholder="Only needed if this router has ROUTER_API_KEY set">
-    </div>
-    <div>
-      <label for="admin-key">Admin key (for the kill switch)</label>
-      <input type="password" id="admin-key" autocomplete="off"
-             placeholder="ROUTER_ADMIN_KEY value, if one is set">
-    </div>
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="Subnet Router home">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="32" height="32" rx="10" fill="#0b6e5d"/>
+        <circle cx="10" cy="17" r="3" fill="#fff"/>
+        <circle cx="24" cy="9" r="2.6" fill="#f2c96b"/>
+        <circle cx="24" cy="25" r="2.6" fill="#bfe3d6"/>
+        <path d="M12.6 15.4 21.6 10.4M12.6 18.6l9 5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <span>Subnet Router<small>Failover for subnet services</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Page">
+      <a href="#scoreboard-section">Scoreboard</a>
+      <a href="#search-panel">Search</a>
+      <a href="#storage-panel">Storage</a>
+      <a href="#why-panel">Why</a>
+      <a class="nav-cta" href="#chat-panel">Try chat</a>
+    </nav>
   </div>
-  <p class="small">Keys stay in this page only. They are sent with the demo calls and never stored anywhere.</p>
-</section>
+</header>
 
-<section aria-label="Chat">
-  <h2>Chat <span class="badge" id="chat-routing"></span></h2>
-  <div id="chat-unavailable" class="warn" hidden></div>
-  <form id="chat-form">
-    <label for="model-input">Model</label>
-    <input type="text" id="model-input" list="model-list" autocomplete="off"
-           placeholder="Leave blank and the router picks a model">
-    <datalist id="model-list"></datalist>
-    <p class="small" id="model-hint">Leave the model blank and the router picks one from the provider that serves you. Or pick a name from the live Chutes catalog.</p>
-    <label for="chat-input">Your message</label>
-    <textarea id="chat-input" required>What is Bittensor, in one sentence?</textarea>
-    <button type="submit" class="primary">Send</button>
-  </form>
-  <div id="chat-result"></div>
-</section>
+<main class="wrap" id="top">
 
-<section aria-label="Search">
-  <h2>Search <span class="badge" id="search-routing"></span></h2>
-  <div id="search-unavailable" class="warn" hidden></div>
-  <form id="search-form">
-    <label for="search-input">Query</label>
-    <input type="text" id="search-input" required value="Bittensor subnets">
-    <div class="row">
-      <div>
-        <label for="search-count">Results</label>
-        <select id="search-count">
-          <option value="10" selected>10</option>
-          <option value="15">15</option>
-          <option value="20">20</option>
-        </select>
+  <div class="hero">
+    <div>
+      <span class="status-chip reveal reveal-1"><span class="dot" aria-hidden="true"></span>Live routing, checked every 5 seconds</span>
+      <h1 class="reveal reveal-2">One endpoint that <span class="gradient-word">stays up</span> when a subnet goes down.</h1>
+      <p class="lede reveal reveal-3">One endpoint, one key, one steady service in front of live Bittensor subnet services. When a provider fails, the router moves the next request to the next provider and shows you exactly where it went.</p>
+      <div class="hero-actions reveal reveal-4">
+        <a class="btn btn-primary" href="#chat-panel">Try chat
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 8h11M9 3.5 13.5 8 9 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+        <a class="btn btn-ghost" href="#scoreboard-section">See scoreboard</a>
       </div>
+      <p class="hero-note reveal reveal-4">This page talks to the router running on this machine. Every provider is labelled honestly, including the ones that are not configured and the simulated stand-in.</p>
+    </div>
+
+    <aside class="summary reveal reveal-3" aria-label="Routing status summary">
+      <h2>Routing status <span class="live">Live</span></h2>
+      <p id="routing-line">Loading routing state from the scoreboard.</p>
+      <p id="network-banner" class="meta"></p>
+      <hr>
+      <ul class="legend">
+        <li><span class="pill healthy">healthy</span><span>Answering probes and taking traffic.</span></li>
+        <li><span class="pill not_configured">not configured</span><span>No key set on this router. Shown as not_configured and never presented as live.</span></li>
+        <li><span class="badge standin">Local stand-in</span><span>The simulated chat provider only answers when no real chat provider is available.</span></li>
+      </ul>
+    </aside>
+  </div>
+
+  <section id="scoreboard-section" aria-label="Scoreboard">
+    <div class="section-head">
       <div>
-        <label for="search-summary">Summary</label>
-        <select id="search-summary">
-          <option value="false" selected>No summary</option>
-          <option value="true">With summary</option>
-        </select>
+        <h2>Scoreboard</h2>
+        <p>Live state, score and latency for every provider, refreshed every 5 seconds from <code>GET /v1/status</code>. The scoreboard reads from memory, so it stays up even when every provider behind it is down.</p>
       </div>
     </div>
-    <button type="submit" class="primary">Search</button>
-  </form>
-  <div id="search-result"></div>
-</section>
+    <div id="scoreboard"><p>Loading the scoreboard.</p></div>
+    <div id="status-notes"></div>
+  </section>
 
-<section aria-label="File storage">
-  <h2>Store a file <span class="badge" id="file-routing"></span></h2>
-  <div id="file-unavailable" class="warn" hidden></div>
-  <div id="file-drop" tabindex="0" role="button" aria-label="Drop a file or click to choose one">
-    Drop a file here, or click to choose one
-    <input type="file" id="file-input" hidden>
+  <section class="panel keys" aria-label="Keys">
+    <h2>Keys for this demo</h2>
+    <p class="panel-sub">Only needed when this router was started with keys set. Keys stay in this page only. They are sent with the demo calls and never stored anywhere.</p>
+    <div class="row" style="margin-top:20px">
+      <div>
+        <label for="router-key">Router key</label>
+        <input type="password" id="router-key" autocomplete="off"
+               placeholder="Only needed if this router has ROUTER_API_KEY set">
+      </div>
+      <div>
+        <label for="admin-key">Admin key (for the kill switch)</label>
+        <input type="password" id="admin-key" autocomplete="off"
+               placeholder="ROUTER_ADMIN_KEY value, if one is set">
+      </div>
+    </div>
+  </section>
+
+  <div class="tools">
+    <section class="panel" id="chat-panel" aria-label="Chat">
+      <h2>Chat <span class="badge" id="chat-routing"></span></h2>
+      <div id="chat-unavailable" class="warn" hidden></div>
+      <form id="chat-form">
+        <label for="model-input">Model</label>
+        <input type="text" id="model-input" list="model-list" autocomplete="off"
+               placeholder="Leave blank and the router picks a model">
+        <datalist id="model-list"></datalist>
+        <p class="small" id="model-hint" style="margin:10px 0 0">Leave the model blank and the router picks one from the provider that serves you. Or pick a name from the live Chutes catalog.</p>
+        <label for="chat-input">Your message</label>
+        <textarea id="chat-input" required>What is Bittensor, in one sentence?</textarea>
+        <div class="submit-row"><button type="submit" class="primary">Send</button></div>
+      </form>
+      <div id="chat-result"></div>
+    </section>
+
+    <section class="panel" id="search-panel" aria-label="Search">
+      <h2>Search <span class="badge" id="search-routing"></span></h2>
+      <div id="search-unavailable" class="warn" hidden></div>
+      <form id="search-form">
+        <label for="search-input">Query</label>
+        <input type="text" id="search-input" required value="Bittensor subnets">
+        <div class="row">
+          <div>
+            <label for="search-count">Results</label>
+            <select id="search-count">
+              <option value="10" selected>10</option>
+              <option value="15">15</option>
+              <option value="20">20</option>
+            </select>
+          </div>
+          <div>
+            <label for="search-summary">Summary</label>
+            <select id="search-summary">
+              <option value="false" selected>No summary</option>
+              <option value="true">With summary</option>
+            </select>
+          </div>
+        </div>
+        <p class="small" style="margin:14px 0 0">Each result set names the provider that served it, plus cache state and reported cost when the provider sends them.</p>
+        <div class="submit-row"><button type="submit" class="primary">Search</button></div>
+      </form>
+      <div id="search-result"></div>
+    </section>
+
+    <section class="panel" id="storage-panel" aria-label="File storage">
+      <h2>Store a file <span class="badge" id="file-routing"></span></h2>
+      <p class="panel-sub">Upload a file, then watch the router fetch it back and check the bytes match.</p>
+      <div id="file-unavailable" class="warn" hidden></div>
+      <div id="file-drop" tabindex="0" role="button" aria-label="Drop a file or click to choose one">
+        <span class="drop-title">Drop a file here</span>
+        or click to choose one
+        <input type="file" id="file-input" hidden>
+      </div>
+      <div id="file-result"></div>
+    </section>
+
+    <section class="panel" id="kill-panel" aria-label="Kill switch">
+      <h2>Break Subnet 64</h2>
+      <p class="panel-sub">This is the whole product in ten seconds. Breaking Subnet 64 takes Chutes out of rotation. The next chat request visibly fails over to the next provider, and the scoreboard shows the subnet out of rotation. Restore brings it back after a passing probe.</p>
+      <div class="kill-actions">
+        <button id="break-subnet-64" class="danger">Break Subnet 64</button>
+        <button id="restore-subnet-64">Restore Subnet 64</button>
+      </div>
+      <div id="kill-result"></div>
+      <p class="small" style="margin-top:18px">The kill switch needs the admin key from ROUTER_ADMIN_KEY, entered above. If this router was started without one, the buttons answer 503 and stay disabled here.</p>
+    </section>
   </div>
-  <div id="file-result"></div>
-</section>
 
-<section aria-label="Kill switch">
-  <h2>Break Subnet 64</h2>
-  <p>This is the whole product in ten seconds. Breaking Subnet 64 takes Chutes out of rotation. The next chat request visibly fails over to the next provider, and the scoreboard shows the subnet out of rotation. Restore brings it back after a passing probe.</p>
-  <button id="break-subnet-64" class="danger">Break Subnet 64</button>
-  <button id="restore-subnet-64">Restore Subnet 64</button>
-  <div id="kill-result"></div>
-  <p class="small">The kill switch needs the admin key from ROUTER_ADMIN_KEY, entered above. If this router was started without one, the buttons answer 503 and stay disabled here.</p>
-</section>
+  <section id="why-panel" aria-label="Why this exists">
+    <div class="section-head">
+      <div>
+        <h2>Why this exists</h2>
+        <p class="why-lede">Two subnet services failed the feasibility check for this router, and both are the reason it exists. A builder who wired either one in directly is now migrating under pressure. The router exists so one subnet failing never takes the app down with it.</p>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="why-grid" style="margin-top:0">
+        <div class="why-card">
+          <h3>Subnet 4, Targon</h3>
+          <p>A well known inference API at api.targon.com. Checked live on 2026-12-09, its model list and chat endpoints both answer <strong>410 Gone</strong>. The company pivoted to GPU cloud and the per request inference API is gone.</p>
+        </div>
+        <div class="why-card">
+          <h3>Subnet 34, BitMind</h3>
+          <p>Its public detection API is still live, but BitMind's own documentation announces it retires on <strong>1 January 2027</strong>, with new developer keys and paid plans already closed.</p>
+        </div>
+      </div>
+      <p class="honest"><strong>Honest labels on this page:</strong> Fortytwo is not a Bittensor subnet. It is an OpenAI compatible inference API funded from the operator's existing platform credits. The simulated chat provider is a local stand-in, not a real service, and it only answers when no real chat provider is available. Providers with no key configured are shown as not configured and are never presented as live.</p>
+    </div>
+  </section>
 
-<section id="why-panel" aria-label="Why this exists">
-  <h2>Why this exists</h2>
-  <p>Two subnet services failed the feasibility check for this router, and both are the reason it exists:</p>
-  <ul>
-    <li><strong>Subnet 4, Targon.</strong> A well known inference API at api.targon.com. Checked live on 2026-12-09, its model list and chat endpoints both answer <strong>410 Gone</strong>. The company pivoted to GPU cloud and the per request inference API is gone.</li>
-    <li><strong>Subnet 34, BitMind.</strong> Its public detection API is still live, but BitMind's own documentation announces it retires on <strong>1 January 2027</strong>, with new developer keys and paid plans already closed.</li>
-  </ul>
-  <p>A builder who wired either one in directly is now migrating under pressure. The router exists so one subnet failing never takes the app down with it.</p>
-  <p class="small">Honest labels on this page: Fortytwo is not a Bittensor subnet. It is an OpenAI compatible inference API funded from the operator's existing platform credits. The simulated chat provider is a local stand-in, not a real service, and it only answers when no real chat provider is available. Providers with no key configured are shown as not configured and are never presented as live.</p>
-</section>
-
-<footer>
-  Subnet Router demo. Source and honest limitations in the project README. The JSON service description moved to <code>GET /v1</code>.
-</footer>
+  <footer>
+    <span>Subnet Router demo. Source and honest limitations in the project README.</span>
+    <span>The JSON service description moved to <code>GET /v1</code>.</span>
+  </footer>
+</main>
 <script>
 (function () {
   "use strict";
