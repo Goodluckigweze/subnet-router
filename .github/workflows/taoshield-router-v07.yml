@@ -1,0 +1,36 @@
+name: TaoShield router v0.7 trial
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/taoshield-router-v07.yml"
+      - "taoshield-v07/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Review first Chutes fallback (v0.7 trial, warn, non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: taoshield
+        uses: Shang627/TaoShield/actions/subnet-router@8178b4e6d0f6b9813775add51d68281f60b8eea1 # v0.7.0
+        with:
+          mode: trial
+          enforcement: warn
+          config: taoshield-v07/policy.json
+          router-catalog: taoshield-v07/models-fixed.json
+          artifact-name: taoshield-v07-models-fixed
+      - name: Show verdict
+        if: always()
+        env:
+          VERDICT: ${{ steps.taoshield.outputs.verdict }}
+          FALLBACK: ${{ steps.taoshield.outputs.fallback }}
+          EXIT_CODE: ${{ steps.taoshield.outputs.exit-code }}
+        run: echo "verdict=$VERDICT fallback=$FALLBACK exit-code=$EXIT_CODE"
