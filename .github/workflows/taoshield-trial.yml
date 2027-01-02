@@ -1,0 +1,25 @@
+name: TaoShield trial
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/taoshield-trial.yml"
+      - "taoshield-trial.json"
+
+permissions:
+  contents: read
+
+jobs:
+  pool-check:
+    name: Shared miner check (trial, non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Shang627/TaoShield@87959afc1c0f1efdf3e53915b984b988c4e01819 # v0.6.0
+        with:
+          config: taoshield-trial.json
+          mode: trial
+          artifact-name: taoshield-trial-evidence
